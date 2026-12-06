@@ -568,6 +568,9 @@ header .subtitle {
 
 .checkins-table th.student-col {
   min-width: 80px;
+  /* узкие боковые отступы: 10+ учеников влезают в экран 1280px */
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
 }
 
 .checkins-table th.student-col.dropped {

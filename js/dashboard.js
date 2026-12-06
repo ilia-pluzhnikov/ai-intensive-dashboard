@@ -46,6 +46,18 @@ async function loadData() {
   }
 }
 
+// Ник после « · » длиннее этого обрезается в шапке таблицы: иначе 10 столбцов не влезают в экран
+const NICK_MAX = 8;
+
+/**
+ * «Елена · nikitina_len» → «Елена · nikitina…»; имя без ника не меняется
+ */
+function shortName(name) {
+  const [first, nick] = name.split(' · ');
+  if (!nick || nick.length <= NICK_MAX) return name;
+  return `${first} · ${nick.slice(0, NICK_MAX)}…`;
+}
+
 /**
  * Escape HTML and render light markdown: URLs → links, **bold**, \n → <br>
  */
@@ -300,7 +312,7 @@ function renderCheckinsTable() {
     <thead>
       <tr>
         <th class="task-col"></th>
-        ${cohortData.students.map(s => `<th class="student-col ${s.dropped ? 'dropped' : ''}">${s.dropped ? '💀' : s.name}</th>`).join('')}
+        ${cohortData.students.map(s => `<th class="student-col ${s.dropped ? 'dropped' : ''}" title="${escapeHtml(s.name)}">${s.dropped ? '💀' : escapeHtml(shortName(s.name))}</th>`).join('')}
       </tr>
     </thead>
     <tbody>
