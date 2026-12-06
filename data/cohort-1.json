@@ -11,7 +11,8 @@
     { "id": "kristina_dadykina", "name": "Кристина", "avatar": "Avatar Female 6.webp" },
     { "id": "weatherfield_02", "name": "Уэзерфилд", "avatar": "Avatar Male 1.webp" },
     { "id": "sergey_sergios1994", "name": "Сергей", "avatar": "Avatar Male 2.webp" },
-    { "id": "svetlana_dokagan", "name": "Светлана", "avatar": "Avatar Female 7.webp" }
+    { "id": "svetlana_dokagan", "name": "Светлана", "avatar": "Avatar Female 7.webp" },
+    { "id": "ruslan_lanoff", "name": "Руслан", "avatar": "Avatar Male 7.webp" }
   ],
   "weeks": [
     {
@@ -213,6 +214,7 @@
     "kristina_dadykina": [],
     "weatherfield_02": [],
     "sergey_sergios1994": [],
-    "svetlana_dokagan": []
+    "svetlana_dokagan": [],
+    "ruslan_lanoff": []
   }
 }
