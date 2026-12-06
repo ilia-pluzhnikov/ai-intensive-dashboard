@@ -573,6 +573,16 @@ header .subtitle {
   padding-right: 0.5rem;
 }
 
+/* ник ученика — второй строкой, мелко и как есть (без капса), чтобы не раздувать столбец */
+.checkins-table th.student-col .student-nick {
+  display: block;
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  text-transform: none;
+  opacity: 0.75;
+}
+
 .checkins-table th.student-col.dropped {
   color: var(--text-dim);
   opacity: 0.5;

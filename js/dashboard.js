@@ -46,16 +46,18 @@ async function loadData() {
   }
 }
 
-// Ник после « · » длиннее этого обрезается в шапке таблицы: иначе 10 столбцов не влезают в экран
-const NICK_MAX = 8;
+// Ник после « · » идёт в шапке таблицы второй строкой мелким шрифтом (.student-nick);
+// длиннее NICK_MAX — обрезается с «…», чтобы 10+ столбцов влезали в экран
+const NICK_MAX = 14;
 
 /**
- * «Елена · nikitina_len» → «Елена · nikitina…»; имя без ника не меняется
+ * «Елена · nikitina_len» → «Елена» + мелкий ник второй строкой; HTML уже экранирован
  */
-function shortName(name) {
+function studentHeader(name) {
   const [first, nick] = name.split(' · ');
-  if (!nick || nick.length <= NICK_MAX) return name;
-  return `${first} · ${nick.slice(0, NICK_MAX)}…`;
+  if (!nick) return escapeHtml(name);
+  const shown = nick.length > NICK_MAX ? `${nick.slice(0, NICK_MAX)}…` : nick;
+  return `${escapeHtml(first)}<span class="student-nick">${escapeHtml(shown)}</span>`;
 }
 
 /**
@@ -312,7 +314,7 @@ function renderCheckinsTable() {
     <thead>
       <tr>
         <th class="task-col"></th>
-        ${cohortData.students.map(s => `<th class="student-col ${s.dropped ? 'dropped' : ''}" title="${escapeHtml(s.name)}">${s.dropped ? '💀' : escapeHtml(shortName(s.name))}</th>`).join('')}
+        ${cohortData.students.map(s => `<th class="student-col ${s.dropped ? 'dropped' : ''}" title="${escapeHtml(s.name)}">${s.dropped ? '💀' : studentHeader(s.name)}</th>`).join('')}
       </tr>
     </thead>
     <tbody>

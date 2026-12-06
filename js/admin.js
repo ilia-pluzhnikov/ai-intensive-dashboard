@@ -29,13 +29,14 @@ async function loadData() {
   }
 }
 
-// Ник после « · » длиннее этого обрезается в шапке таблицы — как на дашборде (js/dashboard.js)
-const NICK_MAX = 8;
+// Ник в шапке таблицы — второй строкой мелким шрифтом, как на дашборде (js/dashboard.js)
+const NICK_MAX = 14;
 
-function shortName(name) {
+function studentHeader(name) {
   const [first, nick] = name.split(' · ');
-  if (!nick || nick.length <= NICK_MAX) return name;
-  return `${first} · ${nick.slice(0, NICK_MAX)}…`;
+  if (!nick) return escapeHtml(name);
+  const shown = nick.length > NICK_MAX ? `${nick.slice(0, NICK_MAX)}…` : nick;
+  return `${escapeHtml(first)}<span class="student-nick">${escapeHtml(shown)}</span>`;
 }
 
 /**
@@ -259,7 +260,7 @@ function renderTable() {
     <thead>
       <tr>
         <th class="task-col"></th>
-        ${cohortData.students.map(s => `<th class="student-col" title="${escapeHtml(s.name)}">${escapeHtml(shortName(s.name))}</th>`).join('')}
+        ${cohortData.students.map(s => `<th class="student-col" title="${escapeHtml(s.name)}">${studentHeader(s.name)}</th>`).join('')}
       </tr>
     </thead>
     <tbody>
