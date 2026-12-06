@@ -128,7 +128,7 @@
           "tasks": [
             { "id": "first-deploy", "title": "★ Первый деплой на домен", "points": 3 },
             { "id": "mvp-working", "title": "MVP функционирует", "points": 5 },
-            { "id": "notebook-lm", "title": "NotebookLM: попробовать", "points": 1 }
+            { "id": "notebook-lm", "title": "NotebookLM: попробовать", "points": 1, "optional": true }
           ]
         },
         {
