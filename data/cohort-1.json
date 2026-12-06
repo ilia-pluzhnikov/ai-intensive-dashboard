@@ -35,7 +35,6 @@
           "tasks": [
             { "id": "claude-pro", "title": "Регистрация и оплата Claude / Codex", "points": 1 },
             { "id": "claude-desktop", "title": "Claude Desktop / Codex установлены", "points": 1 },
-            { "id": "claude-cli", "title": "Claude Code/Codex CLI установлены", "points": 2, "optional": true },
             { "id": "project-idea", "title": "★ Проект: идея сформулирована", "points": 1 }
           ]
         },
