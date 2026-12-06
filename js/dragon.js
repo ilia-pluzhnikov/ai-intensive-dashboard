@@ -20,15 +20,19 @@
   const FIRE_MS = 700;
   const BEAM_FADE_MS = 150;
 
+  // Students in danger — the ones the track marks with 😱 (inDanger in dashboard.js)
+  const DANGER_STATES = ['stressed', 'bitten'];
+
   /**
-   * Who the dragon shoots: the nearest student ahead of its eye (by what it
-   * sees); nobody ahead — the one lagging furthest (by progress, the data, not
-   * by where the avatar happens to be drawn). Dropped and finished are safe.
+   * Who the dragon shoots: only students in danger (😱). Among them — the
+   * nearest ahead of its eye (by what it sees); nobody ahead — the one lagging
+   * furthest (by progress, the data, not by where the avatar happens to be
+   * drawn). Nobody in danger — null, the dragon holds fire.
    * candidates: [{ x, progress, state }], x — avatar centre in track px,
    * progress — 0..100 position on the track
    */
   function pickTarget(candidates, eyeX) {
-    const prey = candidates.filter(c => c.state !== 'dropped' && c.state !== 'victory');
+    const prey = candidates.filter(c => DANGER_STATES.includes(c.state));
     if (prey.length === 0) return null;
     const ahead = prey.filter(c => c.x >= eyeX);
     if (ahead.length > 0) return ahead.reduce((a, b) => (b.x < a.x ? b : a));
@@ -39,7 +43,7 @@
    * Milliseconds until the next shot; faster once anyone is stressed or bitten
    */
   function shotDelay(states, rand = Math.random) {
-    const alarm = states.some(s => s === 'stressed' || s === 'bitten');
+    const alarm = states.some(s => DANGER_STATES.includes(s));
     const [min, max] = alarm ? SHOT_DELAY_ALARM : SHOT_DELAY_CALM;
     return Math.round(min + (max - min) * rand());
   }

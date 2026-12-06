@@ -34,9 +34,30 @@ test('pickTarget: dropped and finished students are never targets', () => {
   const c = [
     { id: 'dead', x: 320, state: 'dropped' },
     { id: 'done', x: 340, state: 'victory' },
-    { id: 'prey', x: 700, state: 'fresh' },
+    { id: 'prey', x: 700, state: 'stressed' },
   ];
   assert.equal(pickTarget(c, 300).id, 'prey');
+});
+
+test('pickTarget: only students in danger (😱 on the track) — a fresh one right ahead is skipped', () => {
+  const c = [
+    { id: 'calm', x: 310, progress: 40, state: 'fresh' },
+    { id: 'scared', x: 700, progress: 30, state: 'stressed' },
+  ];
+  assert.equal(pickTarget(c, 300).id, 'scared');
+});
+
+test('pickTarget: only fresh ones ahead → the most lagging of those in danger', () => {
+  assert.equal(pickTarget(field, 400).id, 'caught');
+});
+
+test('pickTarget: nobody in danger → null, the dragon holds fire', () => {
+  const calm = [
+    { x: 400, progress: 40, state: 'fresh' },
+    { x: 900, progress: 90, state: 'fresh' },
+  ];
+  assert.equal(pickTarget(calm, 300), null);
+  assert.equal(pickTarget(calm, 950), null);
 });
 
 test('pickTarget: nobody to shoot → null', () => {
