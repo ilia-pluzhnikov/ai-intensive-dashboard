@@ -1,15 +1,17 @@
 {
-  "cohort": "Поток #8",
-  "startDate": "2026-09-30",
-  "endDate": "2026-10-23",
+  "cohort": "Поток #9",
+  "startDate": "2026-12-01",
+  "endDate": "2026-12-25",
   "students": [
-    { "id": "artur_photofominykh", "name": "Артур · PhotoFominykh", "avatar": "Avatar Male 1.webp" },
-    { "id": "vladislav_qwer6890", "name": "Владислав", "avatar": "Avatar Male 2.webp" },
-    { "id": "artur_vlasov", "name": "Артур · ArturVlasov", "avatar": "Avatar Male 4.webp" },
-    { "id": "andrei_kononov", "name": "Андрей", "avatar": "Avatar Male 5.webp" },
-    { "id": "radmir_rider_skyray", "name": "Радмир", "avatar": "Avatar Male 6.webp" },
-    { "id": "ruslan_lanoff", "name": "Руслан", "avatar": "Avatar Male 7.webp" },
-    { "id": "lyuba_myliber", "name": "Люба", "avatar": "Avatar Female 1.webp" }
+    { "id": "elena_nikitina_len", "name": "Елена · nikitina_len", "avatar": "Avatar Female 1.webp" },
+    { "id": "nastya_saorsssa", "name": "Настя · saorsssa", "avatar": "Avatar Female 2.webp" },
+    { "id": "lena_lenagracheva", "name": "Лена · lenagracheva", "avatar": "Avatar Female 3.webp" },
+    { "id": "mila_milanovv", "name": "Мила", "avatar": "Avatar Female 4.webp" },
+    { "id": "nastya_a_sian_a", "name": "Настя · a_sian_a", "avatar": "Avatar Female 5.webp" },
+    { "id": "kristina_dadykina", "name": "Кристина", "avatar": "Avatar Female 6.webp" },
+    { "id": "weatherfield_02", "name": "Уэзерфилд", "avatar": "Avatar Male 1.webp" },
+    { "id": "sergey_sergios1994", "name": "Сергей", "avatar": "Avatar Male 2.webp" },
+    { "id": "svetlana_dokagan", "name": "Светлана", "avatar": "Avatar Female 7.webp" }
   ],
   "weeks": [
     {
@@ -20,7 +22,7 @@
           "type": "call",
           "id": "call-1",
           "title": "СОЗВОН #1",
-          "date": "30 сентября",
+          "date": "1 декабря",
           "tasks": [
             { "id": "call-1-present", "title": "Присутствие", "points": 1 }
           ]
@@ -40,7 +42,7 @@
           "type": "call",
           "id": "call-2",
           "title": "СОЗВОН #2",
-          "date": "2 октября",
+          "date": "4 декабря",
           "tasks": [
             { "id": "call-2-present", "title": "Присутствие", "points": 1 }
           ]
@@ -65,7 +67,7 @@
           "type": "call",
           "id": "call-3",
           "title": "СОЗВОН #3",
-          "date": "6 октября",
+          "date": "8 декабря",
           "tasks": [
             { "id": "call-3-present", "title": "Присутствие", "points": 1 }
           ]
@@ -87,7 +89,7 @@
           "type": "call",
           "id": "call-4",
           "title": "СОЗВОН #4",
-          "date": "9 октября",
+          "date": "11 декабря",
           "tasks": [
             { "id": "call-4-present", "title": "Присутствие", "points": 1 }
           ]
@@ -114,7 +116,7 @@
           "type": "call",
           "id": "call-5",
           "title": "СОЗВОН #5",
-          "date": "13 октября",
+          "date": "15 декабря",
           "tasks": [
             { "id": "call-5-present", "title": "Присутствие", "points": 1 }
           ]
@@ -133,7 +135,7 @@
           "type": "call",
           "id": "call-6",
           "title": "СОЗВОН #6",
-          "date": "16 октября",
+          "date": "18 декабря",
           "tasks": [
             { "id": "call-6-present", "title": "Присутствие", "points": 1 }
           ]
@@ -148,7 +150,7 @@
           "type": "call",
           "id": "call-7",
           "title": "СОЗВОН #7",
-          "date": "20 октября",
+          "date": "22 декабря",
           "tasks": [
             { "id": "call-7-present", "title": "Присутствие", "points": 1 }
           ]
@@ -177,7 +179,7 @@
           "type": "call",
           "id": "call-8",
           "title": "СОЗВОН #8 — ДЕМО-ДЕНЬ",
-          "date": "23 октября",
+          "date": "25 декабря",
           "tasks": [
             { "id": "call-8-present", "title": "Присутствие", "points": 1 },
             { "id": "demo-shown", "title": "★ Демо показано", "points": 5 }
@@ -203,12 +205,14 @@
     }
   ],
   "checkins": {
-    "artur_photofominykh": [],
-    "vladislav_qwer6890": [],
-    "artur_vlasov": [],
-    "andrei_kononov": [],
-    "radmir_rider_skyray": [],
-    "ruslan_lanoff": [],
-    "lyuba_myliber": []
+    "elena_nikitina_len": [],
+    "nastya_saorsssa": [],
+    "lena_lenagracheva": [],
+    "mila_milanovv": [],
+    "nastya_a_sian_a": [],
+    "kristina_dadykina": [],
+    "weatherfield_02": [],
+    "sergey_sergios1994": [],
+    "svetlana_dokagan": []
   }
 }
