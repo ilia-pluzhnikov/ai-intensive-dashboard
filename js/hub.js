@@ -77,6 +77,21 @@
 
   const EXTERNAL = 'target="_blank" rel="noopener noreferrer"';
 
+  // Google Fonts; hub.html only warms up the connections (preconnect)
+  const FONTS_URL = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Montserrat:wght@700&display=swap';
+
+  /**
+   * The fonts' stylesheet, added by the script: a <link> in hub.html would hold
+   * the page, this script included, until Google answers. Until then the text
+   * shows in a fallback font
+   */
+  function loadFonts(doc) {
+    const link = doc.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = FONTS_URL;
+    doc.head.append(link);
+  }
+
   function esc(str) {
     return String(str)
       .replace(/&/g, '&amp;')
@@ -1141,11 +1156,13 @@
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
-    parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote,
+    parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
     root.Hub = api;
+    // At once, before the data is asked for: the gate and the notes get the fonts too
+    loadFonts(document);
     document.addEventListener('DOMContentLoaded', init);
   }
 })(typeof window !== 'undefined' ? window : globalThis);

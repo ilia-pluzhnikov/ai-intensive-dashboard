@@ -6,7 +6,7 @@ const {
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
-  parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote,
+  parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -658,4 +658,22 @@ test('renderUseful: a card with a picture shows it as a cover, an odd file name 
   assert.equal((html.match(/class="card card--pic"/g) || []).length, 1);
   assert.ok(html.includes(`<span class="card__pic"><img src="${BASE}files/article-1.webp"`));
   assert.ok(!html.includes('hub.json'));
+});
+
+const FONTS_URL = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Montserrat:wght@700&display=swap';
+
+test('loadFonts: the fonts\' stylesheet is added by the script, once, at the same address', () => {
+  const added = [];
+  const doc = { createElement: tag => ({ tag }), head: { append: element => added.push(element) } };
+  loadFonts(doc);
+  assert.deepEqual(added, [{ tag: 'link', rel: 'stylesheet', href: FONTS_URL }]);
+});
+
+test('hub.html: nothing in the head waits for Google, the connections are still warmed up', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+  const links = html.match(/<link\b[^>]*>/g) || [];
+  assert.ok(!links.some(link => /rel="stylesheet"/.test(link) && /fonts\.googleapis\.com/.test(link)));
+  assert.ok(links.some(link => /rel="preconnect"/.test(link) && link.includes('https://fonts.googleapis.com/')));
+  assert.ok(links.some(link => /rel="preconnect"/.test(link) && link.includes('https://fonts.gstatic.com/')));
+  assert.ok(!/\son[a-z]+=/i.test(html), 'no inline handlers');
 });
