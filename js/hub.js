@@ -658,10 +658,11 @@
     const face = AVATAR_RE.test(student.avatar || '')
       ? `<img src="${AVATAR_PATH}${encodeURIComponent(student.avatar)}" alt="" loading="lazy">`
       : esc(first.trim().charAt(0).toUpperCase());
+    // Points come out of live/data.json: as numbers they can carry no markup
     const who = dropped ? `<span class="sr-only">${esc(first)}, ${STATE_NOTES.dropped}</span>` : `
         <span class="race__who">
           <span class="race__name">${esc(first)}${nick ? ` <span class="race__nick">${esc(nick)}</span>` : ''}</span>
-          <span class="race__pts">${points}/${max}</span>
+          <span class="race__pts">${Number(points)}/${Number(max)}</span>
           <span class="sr-only">, ${STATE_NOTES[state]}</span>
         </span>`;
     return `
@@ -1156,7 +1157,7 @@
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
-    parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts,
+    parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

@@ -6,7 +6,7 @@ const {
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
-  parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts,
+  parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -582,6 +582,13 @@ test('renderRace: an odd avatar name gives a letter, a dropped student has no na
   assert.ok(/<span class="avatar">Б<\/span>/.test(html));
   assert.ok(!html.includes('<b>'));
   assert.ok(html.includes('&lt;b&gt;Дан&lt;/b&gt;, выбыл'));
+});
+
+test('renderRunner: the points and the maximum go into the lane as numbers, never as markup', () => {
+  const row = { student: { name: 'Аня' }, points: '<img src=x onerror=alert(1)>', position: 10, state: 'fresh', leader: false };
+  const html = renderRunner(row, 0, '<b>50</b>');
+  assert.ok(!html.includes('<img') && !html.includes('<b>') && !html.includes('onerror'));
+  assert.ok(renderRunner({ ...row, points: '12' }, 0, '50').includes('<span class="race__pts">12/50</span>'));
 });
 
 test('renderRace: the dragon stands at the start before the cohort begins', () => {

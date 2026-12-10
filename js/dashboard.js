@@ -8,6 +8,9 @@ const FALLBACK_URL = './data/cohort-1.json';
 
 // Avatar path prefix
 const AVATAR_PATH = './assets/avatars/';
+// An avatar is a picture's file name from the pool, nothing else: live/data.json is
+// written by the admin's save and must not carry markup here (same rule in js/hub.js)
+const AVATAR_RE = /^[\w .()-]+\.(?:webp|png|jpe?g)$/i;
 
 // Intro replay: everyone runs from the start line to today's positions
 const INTRO_MS = 2000;
@@ -136,7 +139,8 @@ function renderProgressBar() {
   sortedStudents.forEach((student, i) => {
     const pos = getStudentPosition(student.id);
     const state = getStudentState(student.id);
-    const avatarSrc = AVATAR_PATH + student.avatar;
+    const avatarSrc = AVATAR_RE.test(student.avatar || '') ? AVATAR_PATH + encodeURIComponent(student.avatar) : null;
+    const name = escapeHtml(student.name);
     const points = getStudentPoints(student.id);
     const isLeader = points === leaderPoints && points > 0;
 
@@ -149,9 +153,9 @@ function renderProgressBar() {
         <div class="student-marker state-${state} ${isLeader && !isDropped ? 'leader' : ''} ${runs ? 'running' : ''} ${pos >= NAME_FLIP_AT ? 'name-left' : ''}"
              data-state="${state}" data-progress="${pos}" data-final-left="${pos}%" style="left: ${runs ? 0 : pos}%; --i: ${i}">
           <div class="avatar">
-            <img src="${avatarSrc}" alt="${student.name}">
+            ${avatarSrc ? `<img src="${avatarSrc}" alt="${name}">` : ''}
           </div>
-          ${isDropped ? '' : `<div class="name">${student.name}</div>`}
+          ${isDropped ? '' : `<div class="name">${name}</div>`}
           ${isDropped ? '<div class="skull">💀</div>' : ''}
           ${isLeader && !isDropped ? '<div class="crown">👑</div>' : ''}
           ${inDanger ? '<div class="panic">😱</div>' : ''}
