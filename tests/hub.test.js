@@ -745,7 +745,14 @@ test('renderLesson: the chapters fold under the tiles, inside the materials', ()
   const next = html.indexOf('block__title">Домашка');
   assert.ok(mats > 0 && folded > mats && next > folded);
   assert.ok(!/<details class="chapters" open/.test(html));
-  assert.ok(/<summary class="chapters__toggle">[\s\S]*Оглавление записи[\s\S]*· 3 главы[\s\S]*<\/summary>/.test(html));
+  assert.ok(/<summary class="chapters__toggle">[\s\S]*Оглавление записи[\s\S]*<span class="chapters__count">3 главы<\/span>[\s\S]*<\/summary>/.test(html));
+});
+
+test('css: the dot before the number of chapters is drawn by css and leaves on a narrow phone, where the number wraps', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'hub.css'), 'utf8');
+  assert.ok(/\.chapters__count::before \{[^}]*content: "·/.test(css));
+  const narrow = css.slice(css.indexOf('@media (max-width: 480px)'));
+  assert.ok(/\.chapters__count::before \{[^}]*content: none/.test(narrow));
 });
 
 test('renderLesson: a chapter leads to its moment of the recording, in a new tab', () => {
@@ -785,7 +792,7 @@ test('renderLesson: no chapters — no table of contents; a chapter without a ti
   const html = renderLesson(withChapters({
     chapters: [{ t: '00:10:00', title: 'Есть' }, { t: 'потом', title: 'Без времени' }, { t: '00:20:00', title: ' ' }, null],
   }), {}, BASE);
-  assert.ok(html.includes('· 1 глава'));
+  assert.ok(html.includes('>1 глава<'));
   assert.equal((html.match(/class="chapters__row"/g) || []).length, 1);
   assert.ok(!html.includes('Без времени'));
 });
@@ -1108,10 +1115,11 @@ const card = (over = {}) => renderMeCard({
   missing: missingTasks(own, 'ann', called, '2026-12-10'), ...over,
 });
 
-test('renderMeCard: the points, worded by the number, and who the card is for', () => {
+test('renderMeCard: the points, worded by the number, and who the card is for — the nick as on the track', () => {
   const html = card();
   assert.ok(html.includes('19 из 61 очка'));
-  assert.ok(html.includes('Аня · ann_nick'));
+  assert.ok(html.includes('<p class="eyebrow">Аня <span class="me-card__nick">ann_nick</span></p>'));
+  assert.ok(card({ student: own.students[1] }).includes('<p class="eyebrow">Боб</p>'));
 });
 
 test('renderMeCard: a line for each state of the chase', () => {

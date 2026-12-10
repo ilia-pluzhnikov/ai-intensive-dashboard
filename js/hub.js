@@ -674,7 +674,7 @@
         <details class="chapters">
           <summary class="chapters__toggle">
             <span class="chapters__label">Оглавление записи</span>
-            <span class="chapters__count">· ${chapterCount(chapters.length)}</span>
+            <span class="chapters__count">${chapterCount(chapters.length)}</span>
             ${icon('chevron', 'chapters__chevron')}
           </summary>
           <ol class="chapters__list">${rows.join('')}</ol>
@@ -1043,6 +1043,7 @@
     const known = Object.prototype.hasOwnProperty.call(ME_NOTES, state);
     const clear = !(missing || []).length && Object.prototype.hasOwnProperty.call(ME_NOTES_CLEAR, state);
     const note = known && (!over || state === 'victory') ? (clear ? ME_NOTES_CLEAR : ME_NOTES)[state] : '';
+    const [first, nick] = String(student.name || '').split(' · ');
     const groups = (missing || []).map(group => {
       const n = Number(group.n);
       const rows = group.tasks.map(task => `
@@ -1060,7 +1061,7 @@
     }).join('');
     return `
         <div class="me-card__score">
-          <p class="eyebrow">${esc(student.name || '')}</p>
+          <p class="eyebrow">${esc(first)}${nick ? ` <span class="me-card__nick">${esc(nick)}</span>` : ''}</p>
           <p class="me-card__points">${pointsOutOf(points, max)}</p>
           ${note ? `<p class="me-card__state state-${state}">${note}</p>` : ''}
         </div>
@@ -1278,7 +1279,14 @@
       const turn = ++tasksTurn;
       loadRace().then(data => {
         if (turn !== tasksTurn || !data || otherCohort(hub.cohort, data.cohort)) return;
+        // A reader already past the panel keeps their place: not every browser anchors the
+        // scroll (Safari); those that do have moved it by now and leave no shift
+        const below = section.nextElementSibling;
+        const before = below.getBoundingClientRect().top;
+        const passed = panel.getBoundingClientRect().bottom < 0;
         panel.insertAdjacentHTML('beforeend', renderTasks(lessonTasks(data, n), marksOf(data)));
+        const shift = below.getBoundingClientRect().top - before;
+        if (passed && Math.abs(shift) >= 1) window.scrollBy(0, shift);
       });
     };
 
@@ -1365,10 +1373,12 @@
      */
     const mountMe = data => {
       const race = main.querySelector('#race');
-      if (!race.querySelector('.race__track')) return;
+      // Nobody running on the track: nobody to choose
+      if (!race.querySelector('.race__track') || !(data.students || []).some(s => findMe(data, s && s.id))) return;
       const day = raceNow(params);
-      race.insertAdjacentHTML('afterbegin', '<p class="race__hint" role="status"></p>');
-      race.insertAdjacentHTML('beforeend', '<p class="race__me"><button class="text-btn" type="button"></button></p>');
+      // The prompt stands by the button: on a phone the top of the track is off the screen
+      race.insertAdjacentHTML('beforeend', '<p class="race__me"><button class="text-btn" type="button"></button>'
+        + '<span class="race__hint" role="status"></span></p>');
       race.insertAdjacentHTML('afterend', '<section class="me-card" aria-label="Твой прогресс" hidden></section>');
       const status = race.querySelector('.race__hint');
       const toggle = race.querySelector('.race__me button');
@@ -1385,9 +1395,8 @@
           if (mine && !tag && name) name.insertAdjacentHTML('afterend', '<span class="race__you">ты</span>');
           if (!mine && tag) tag.remove();
         });
-        toggle.textContent = student ? 'Это не я' : 'Отметить себя на треке';
-        if (student) toggle.removeAttribute('aria-pressed');
-        else toggle.setAttribute('aria-pressed', String(picking));
+        // While picking the button says how to step back
+        toggle.textContent = student ? 'Это не я' : picking ? 'Отмена' : 'Отметить себя на треке';
         card.hidden = !student;
         card.innerHTML = student ? renderMeCard({
           student,
@@ -1417,7 +1426,7 @@
           const face = lane.querySelector('.race__face');
           if (student && face) face.insertAdjacentHTML('beforeend', renderPick(student));
         });
-        status.textContent = 'Нажми на свой аватар';
+        status.textContent = 'Нажми на свой аватар на треке выше';
         const first = race.querySelector('.race__pick');
         if (keyboard && first) first.focus();
       };

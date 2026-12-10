@@ -464,6 +464,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   color: var(--color-text-dim);
   font-feature-settings: 'tnum' 1, 'zero' 1;
 }
+.chapters__count::before { content: "· "; }
 .chapters__chevron {
   position: absolute;
   top: 50%;
@@ -978,7 +979,7 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   inset: -6px;
   z-index: 1;
   padding: 0;
-  border: 1px dashed var(--color-peach);
+  border: 2px dashed var(--color-peach);
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
@@ -986,9 +987,6 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
 }
 .race__pick:hover,
 .race__pick:focus-visible { border-style: solid; box-shadow: 0 0 12px rgba(255, 119, 21, 0.6); }
-/* the prompt above the track takes no room until there is something to say */
-.race__hint { margin: 0; font-size: 0.875rem; line-height: 1.45; color: var(--color-peach); }
-.race__hint:not(:empty) { margin-bottom: var(--space-sm); }
 
 /* the dragon: its flame touches the front line; early in the cohort it waits at the start */
 .race__dragon {
@@ -1106,10 +1104,18 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   font-size: 0.8125rem;
   color: var(--color-text-dim);
 }
-/* under the legend: "Отметить себя на треке", then "Это не я" */
-.race__me { margin: var(--space-xs) 0 0; padding: 0 var(--space-xs); }
+/* under the legend: "Отметить себя на треке", then "Это не я"; while picking — "Отмена" and the prompt beside it */
+.race__me {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-sm);
+  margin: var(--space-xs) 0 0;
+  padding: 0 var(--space-xs);
+}
 .race__me .text-btn { background: none; border: 0; cursor: pointer; }
-.race__me .text-btn[aria-pressed="true"] { color: var(--color-peach); text-decoration-color: currentColor; }
+.race.is-picking .race__me .text-btn { color: var(--color-peach); text-decoration-color: currentColor; }
+.race__hint { font-size: 0.875rem; line-height: 1.45; color: var(--color-peach); }
 
 /* the chosen student's card under the race: points and the chase on the left, what has no mark yet on the right */
 .me-card {
@@ -1125,6 +1131,8 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
 }
 .me-card__score { grid-area: score; min-width: 0; }
 .me-card__score .eyebrow { margin-bottom: var(--space-xs); overflow-wrap: anywhere; }
+/* the nick reads as on the track: as typed, quieter than the name */
+.me-card__nick { text-transform: none; color: var(--color-text-dim); }
 .me-card__points {
   font-family: var(--font-heading);
   font-weight: 700;
@@ -1377,6 +1385,8 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
 @media (max-width: 480px) {
   .container { padding: 0 0.75rem; }
   .lesson { padding: 0.75rem; }
+  /* the number of chapters may wrap under the label: a line must not start with the dot */
+  .chapters__count::before { content: none; }
 
   /* the author's photo gives up its column: small, beside the name in the first message */
   .chat__thread { position: relative; display: block; }
