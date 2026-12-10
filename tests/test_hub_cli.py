@@ -699,6 +699,68 @@ class ChaptersCommandTest(CliTest):
         self.assertIn("UTF-8", code)
 
 
+class FailureTest(CliTest):
+    """Plausible failures end with a short message, not a Python traceback."""
+
+    def test_bucket_hub_json_that_is_not_json(self):
+        self.bucket.objects[f"{PREFIX}/hub.json"] = b"<html>oops</html>"
+        code, _ = self.cli("pull")
+        self.assertIn("не читается как JSON", code)
+        self.assertFalse((self.dir / "hub.json").exists())
+        self.write_local(sample_hub(), SAMPLE_FILES)
+        code, printed = self.cli("push")
+        self.assertIn("не читается как JSON", f"{printed}\n{code}")
+        self.assertNotIn("pull --force", f"{printed}\n{code}")
+        self.assertEqual(self.bucket.uploads, [])
+        code, printed = self.cli("push", "--overwrite")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.bucket.hub_json(), self.local_hub())
+
+    def test_yc_failure_and_a_retry(self):
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        synced = (self.dir / ".synced").read_text(encoding="utf-8")
+        local = self.local_hub()
+        local["lessons"][1]["homework"] = {"text": "Новое"}
+        hub.save(self.dir, local)
+
+        def broken(local, key, cache_control):
+            raise hub.subprocess.CalledProcessError(1, ["yc", "storage", "s3", "cp"])
+
+        with mock.patch.object(hub, "upload", broken):
+            code, _ = self.cli("push")
+        self.assertIn("yc", str(code))
+        self.assertIn("push", str(code))
+        self.assertEqual((self.dir / ".synced").read_text(encoding="utf-8"), synced)
+        code, printed = self.cli("push")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.bucket.hub_json()["lessons"][1]["homework"], {"text": "Новое"})
+
+    def test_network_failure(self):
+        def down(url):
+            raise hub.urllib.error.URLError("timed out")
+
+        def server_error(url):
+            raise hub.urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
+
+        for fail, said in ((down, "сеть"), (server_error, "502")):
+            with mock.patch.object(hub, "fetch", fail):
+                code, _ = self.cli("pull")
+            self.assertIn(said, str(code))
+
+    def test_homework_file_missing_or_not_in_utf8(self):
+        self.write_local(sample_hub(), SAMPLE_FILES)
+        text = self.root.parent / "hw.md"
+        code, _ = self.cli("homework", "1", str(text))
+        self.assertIn("нет файла", code)
+        text.write_bytes("Сделай шаг — и ещё один".encode("cp1251"))
+        code, _ = self.cli("homework", "1", str(text))
+        self.assertIn("UTF-8", code)
+        code, _ = self.cli("homework", "9", str(text))
+        self.assertIn("урока 9 нет", code)
+        self.assertEqual(self.local_hub(), sample_hub())
+
+
 class LinkTest(CliTest):
     def setUp(self):
         super().setUp()
