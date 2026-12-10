@@ -47,6 +47,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HUB_ROOT = ROOT / "live" / "hub"
+# Данные гонки: страница прячет гонку, если поток в них назван иначе, чем в hub.json
+DATA = ROOT / "data" / "cohort-1.json"
 BUCKET = "students.ilia-pro-ai.com"
 SITE = "https://students.ilia-pro-ai.com"
 
@@ -74,7 +76,13 @@ KNOWN_KEYS = {
     "lesson": {"n", "week", "date", "title", "points", "materials", "extras", "homework", "chapters"},
     "material": {"type", "title", "note", "url", "file"},
     "homework": {"text", "due", "submit"},
+    "author": {"name", "avatar"},
+    "links": {"library", "playlist", "chat"},
+    "extra": {"kind", "title", "note", "url", "image"},
+    "useful": {"kind", "title", "note", "url", "image"},
 }
+# author.avatar и image в карточках идут в <img>
+PICTURE_TYPES = (".webp", ".png", ".jpg")
 # Из России открываются только через VPN, а ученики в основном там
 VPN_HOSTS = ("claude.ai", "chatgpt.com")
 MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
@@ -162,6 +170,15 @@ def save(directory, hub):
 
 def link(directory, lesson=None):
     return f"{SITE}/hub.html?k={directory.name}" + (f"#lesson-{lesson}" if lesson is not None else "")
+
+
+def race_cohort():
+    """Название потока в data/cohort-1.json; None — если его не прочитать."""
+    try:
+        cohort = json.loads(DATA.read_text(encoding="utf-8")).get("cohort")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return cohort.strip() if isinstance(cohort, str) and cohort.strip() else None
 
 
 def find_lesson(hub, number):
@@ -257,6 +274,8 @@ def check(hub, directory, today=None):
         elif Path(name).suffix.lower() not in CONTENT_TYPES:
             errors.append(f"{where}: файлы «{Path(name).suffix or 'без расширения'}» бакет отдаст без типа — "
                           f"годятся {', '.join(CONTENT_TYPES)}")
+        elif where.endswith(("avatar", ".image")) and Path(name).suffix.lower() not in PICTURE_TYPES:
+            errors.append(f"{where}: тут нужна картинка {', '.join(PICTURE_TYPES)}, а не «{Path(name).suffix}»")
         elif not (directory / "files" / name).is_file():
             errors.append(f"{where}: нет файла files/{name} — положи его туда или забери из бакета: "
                           "python tools/hub/hub.py pull --files")
@@ -283,18 +302,29 @@ def check(hub, directory, today=None):
 
     known_keys(hub, "hub", "hub.json")
     need_text(hub.get("cohort"), "cohort")
+    # Как otherCohort в js/hub.js: названия сравниваются точно, после обрезки пробелов
+    ours, theirs = str(hub.get("cohort") or "").strip(), race_cohort()
+    if ours and theirs and ours != theirs:
+        warnings.append(f"cohort: «{ours}», а в data/cohort-1.json — «{theirs}»: "
+                        "гонку, «Это я» и «В зачёт гонки» страница не покажет")
     author = hub.get("author")
     if author is not None:
         if not isinstance(author, dict):
             errors.append("author: нужен объект {name, avatar}")
         else:
+            known_keys(author, "author", "author")
             need_text(author.get("name"), "author.name")
     links = hub.get("links", {})
     if not isinstance(links, dict):
         errors.append("links: нужен объект {имя: ссылка}")
     else:
+        known_keys(links, "links", "links")
         for name, url in links.items():
             need_url(url, f"links.{name}")
+    # Страница берёт название недели по номеру: из строки вместо списка вышла бы одна буква
+    for index, week in enumerate(need_list(hub.get("weeks", []), "weeks", "названий недель")):
+        if not isinstance(week, str):
+            errors.append(f"weeks[{index}]: нужен текст — название недели")
 
     lessons = hub.get("lessons")
     if not isinstance(lessons, list) or not lessons:
@@ -350,6 +380,7 @@ def check(hub, directory, today=None):
             spot = f"{where}.extras[{position}]"
             if not need_object(extra, spot, "{kind, title, url, image}"):
                 continue
+            known_keys(extra, "extra", spot)
             need_text(extra.get("title"), f"{spot}.title")
             need_url(extra.get("url"), f"{spot}.url")
 
@@ -379,6 +410,7 @@ def check(hub, directory, today=None):
     for index, item in enumerate(need_list(hub.get("useful", []), "useful", "карточек")):
         if not need_object(item, f"useful[{index}]", "{kind, title, url, image}"):
             continue
+        known_keys(item, "useful", f"useful[{index}]")
         need_text(item.get("title"), f"useful[{index}].title")
         need_url(item.get("url"), f"useful[{index}].url")
 

@@ -93,8 +93,13 @@ class CliTest(unittest.TestCase):
         self.root = Path(temp.name) / "live" / "hub"
         self.dir = self.root / KEY
         self.bucket = Bucket()
+        # Данные гонки, с которыми check сверяет название потока
+        self.race = Path(temp.name) / "data" / "cohort-1.json"
+        self.race.parent.mkdir(parents=True)
+        self.race.write_text(json.dumps({"cohort": "Поток #0"}, ensure_ascii=False), encoding="utf-8")
         for patch in (
             mock.patch.object(hub, "HUB_ROOT", self.root),
+            mock.patch.object(hub, "DATA", self.race),
             mock.patch.object(hub, "fetch", self.bucket.fetch),
             mock.patch.object(hub, "remote_size", self.bucket.remote_size),
             mock.patch.object(hub, "upload", self.bucket.upload),
@@ -506,7 +511,36 @@ class CheckTest(CliTest):
                             "урок 1.extras[0].url", "claude.ai", "VPN")
         self.assert_warning(lambda d: d["lessons"][0]["homework"].update(text="Открой [чат](https://www.chatgpt.com/g/x)"),
                             "урок 1.homework", "chatgpt.com", "VPN")
-        self.assertEqual(self.check(lambda d: d["links"].update(other="https://notclaude.ai/x"))[1], [])
+        self.assertEqual(self.check(lambda d: d["links"].update(chat="https://notclaude.ai/x"))[1], [])
+
+    def test_cohort_must_match_the_race_data(self):
+        # Как otherCohort в js/hub.js: с другим названием потока страница прячет гонку
+        self.assert_warning(lambda d: d.update(cohort="Поток #N"), "cohort", "«Поток #N»", "«Поток #0»", "гонк")
+        self.assertEqual(self.check(lambda d: d.update(cohort=" Поток #0 "))[1], [])
+        self.race.unlink()
+        self.assertEqual(self.check(lambda d: d.update(cohort="Поток #N"))[1], [])
+
+    def test_unknown_keys_in_cards_author_and_links(self):
+        def extra_typo(data):
+            extra = data["lessons"][0]["extras"][0]
+            extra["img"] = extra.pop("image")
+        self.assert_warning(extra_typo, "урок 1.extras[0]", "«img»", "image")
+        self.assert_warning(lambda d: d["useful"][0].update(nte="x"), "useful[0]", "«nte»", "note")
+        self.assert_warning(lambda d: d["author"].update(avtar="x.webp"), "author", "«avtar»", "avatar")
+        self.assert_warning(lambda d: d["links"].update(chats="https://example.com/chat"), "links", "«chats»", "chat")
+
+    def test_weeks_must_be_a_list_of_names(self):
+        self.assert_error(lambda d: d.update(weeks="Неделя первая"), "weeks", "список")
+        self.assert_error(lambda d: d.update(weeks=["Первая", 2]), "weeks[1]")
+
+    def test_pictures_must_be_pictures(self):
+        self.assert_error(lambda d: d["useful"][0].update(image="lesson-1-transcript.md"), "useful[0].image", "картинк")
+        self.assert_error(lambda d: d["author"].update(avatar="lesson-1-recap.mp4"), "author.avatar", "картинк")
+        self.assert_error(lambda d: d["lessons"][0]["extras"][0].update(image="lesson-1-transcript.md"),
+                          "урок 1.extras[0].image", "картинк")
+        for name in ("cover.png", "cover.jpg"):
+            (self.dir / "files" / name).write_bytes(b"x")
+            self.assertEqual(self.check(lambda d: d["useful"][0].update(image=name))[0], [])
 
     def test_broken_shapes_give_messages_not_tracebacks(self):
         broken = [
