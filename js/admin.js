@@ -176,6 +176,8 @@ function updateSaveButton() {
   }
 }
 
+const PASSWORD_REFUSED = 'Пароль не подошёл';
+
 /**
  * Save data - sends to API
  */
@@ -186,11 +188,26 @@ async function saveData() {
 
   try {
     // text/plain keeps this a "simple" CORS request — no preflight
-    const response = await fetch(SAVE_URL, {
+    const send = () => fetch(SAVE_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ password: window.ADMIN_PASSWORD, data: cohortData })
     });
+    let response = await send();
+
+    // The function refused the password: ask again and retry once; the checkins stay as they are
+    if (response.status === 403) {
+      const pwd = prompt(`${PASSWORD_REFUSED} — введи ещё раз:`);
+      if (pwd) {
+        window.ADMIN_PASSWORD = pwd;
+        response = await send();
+      }
+    }
+    if (response.status === 403) {
+      updateSaveButton();
+      showNotification(PASSWORD_REFUSED);
+      return;
+    }
 
     if (!response.ok) {
       throw new Error('Failed to save');
@@ -349,5 +366,7 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-// Initialize
-document.addEventListener('DOMContentLoaded', loadData);
+// Initialize; without a password (admin-x-y-z.html) the page stays on ACCESS DENIED
+document.addEventListener('DOMContentLoaded', () => {
+  if (window.ADMIN_PASSWORD) loadData();
+});

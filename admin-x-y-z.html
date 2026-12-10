@@ -72,10 +72,11 @@
 
   <script>
     (function() {
+      // Only the save function knows the password: the repo is public, so the page keeps no copy
       const pwd = prompt('Пароль:');
-      if (pwd !== '1885') {
+      if (!pwd) {
         document.body.innerHTML = '<div style="color:#ff2a6d;text-align:center;margin-top:20%;font-family:monospace;font-size:2rem;">ACCESS DENIED</div>';
-        throw new Error('Access denied');
+        return; // js/admin.js loads nothing without a password
       }
       window.ADMIN_PASSWORD = pwd; // sent with every save, checked by the save function
     })();
