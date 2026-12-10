@@ -12,10 +12,14 @@
     python tools/hub/hub.py pull [--files]     забрать hub.json (и файлы) из бакета
 
 hub.json правится руками; длинный текст домашки проще внести командой homework.
+push не затирает hub.json, который в бакете поменяли из другой рабочей копии:
+рядом с hub.json лежит .synced — sha256 боевого hub.json после последнего pull
+или push. Залить свой поверх чужих правок: push --overwrite.
 Файлы уроков кладутся в live/hub/<ключ>/files/ и упоминаются в hub.json:
 materials[].file, author.avatar, extras[].image, useful[].image.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -39,6 +43,19 @@ FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 URL_RE = re.compile(r"^https?://[^\s\"'<>]+$")
 
 MATERIAL_TYPES = {"video", "slides", "pdf", "text", "clip", "link"}
+
+# sha256 боевого hub.json после последнего pull или push этой копии; в бакет не уходит
+SYNCED = ".synced"
+
+# Как назвать часть урока или hub.json, когда push объясняет расхождение с бакетом
+LESSON_PARTS = {
+    "title": "тема", "date": "дата", "week": "неделя", "points": "пункты", "materials": "материалы",
+    "extras": "полезное к уроку", "homework": "домашка", "chapters": "оглавление",
+}
+ROOT_PARTS = {
+    "cohort": "название потока", "period": "даты потока", "callTime": "время созвонов",
+    "author": "автор", "links": "ссылки", "weeks": "недели", "useful": "«Полезное»",
+}
 
 # yc с Windows заливает всё как text/plain, поэтому тип задаётся явно
 CONTENT_TYPES = {
@@ -279,6 +296,83 @@ def without_stamp(hub):
     return {name: value for name, value in hub.items() if name != "updated"}
 
 
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_synced(directory):
+    path = directory / SYNCED
+    return path.read_text(encoding="utf-8").strip() if path.exists() else None
+
+
+def mark_synced(directory, data):
+    """Запомнить, какой hub.json сейчас в бакете: push по нему узнаёт правки из другой копии."""
+    (directory / SYNCED).write_text(digest(data) + "\n", encoding="utf-8", newline="\n")
+
+
+def and_list(names):
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} и {names[-1]}"
+
+
+def hub_diff(remote, local):
+    """Чем боевой hub.json отличается от локального — по урокам, словами."""
+
+    def by_number(hub):
+        lessons = hub.get("lessons") if isinstance(hub, dict) else None
+        if not isinstance(lessons, list):
+            return {}
+        return {item["n"]: item for item in lessons if isinstance(item, dict) and isinstance(item.get("n"), int)}
+
+    def filled(lesson, name):
+        return lesson.get(name) not in (None, "", [], {})
+
+    lines = []
+    there, here = by_number(remote), by_number(local)
+    for number in sorted(set(there) | set(here)):
+        if number not in here:
+            lines.append(f"в бакете есть урок {number}, локально его нет")
+            continue
+        if number not in there:
+            lines.append(f"локально есть урок {number}, в бакете его нет")
+            continue
+        old, new = there[number], here[number]
+        names = list(LESSON_PARTS) + sorted((set(old) | set(new)) - set(LESSON_PARTS) - {"n"})
+        only_there = [LESSON_PARTS.get(name, name) for name in names if filled(old, name) and not filled(new, name)]
+        only_here = [LESSON_PARTS.get(name, name) for name in names if filled(new, name) and not filled(old, name)]
+        changed = [LESSON_PARTS.get(name, name) for name in names
+                   if filled(old, name) and filled(new, name) and old[name] != new[name]]
+        if only_there:
+            lines.append(f"в бакете у урока {number} есть {and_list(only_there)}, локально нет")
+        if changed:
+            lines.append(f"у урока {number} различаются: {', '.join(changed)}")
+        if only_here:
+            lines.append(f"локально у урока {number} есть {and_list(only_here)}, в бакете нет")
+
+    if isinstance(remote, dict) and isinstance(local, dict):
+        rest = sorted((set(remote) | set(local)) - {"lessons", "updated"})
+        changed = [ROOT_PARTS.get(name, name) for name in rest if remote.get(name) != local.get(name)]
+        if changed:
+            lines.append(f"вне уроков различаются: {', '.join(changed)}")
+    return lines or ["различаются мелочи — например, порядок уроков"]
+
+
+def guard_bucket(remote, hub, directory, overwrite):
+    """hub.json в бакете меняли не из этой копии: показать, что пропадёт, и без --overwrite не заливать."""
+    lines = "\n".join(f"  - {line}" for line in hub_diff(remote, hub))
+    if overwrite:
+        print(f"  ! затираю hub.json в бакете локальным (--overwrite), а там есть чужие правки:\n{lines}")
+        return
+    if read_synced(directory) is None:
+        why = "эта папка ещё не сверялась с бакетом (нет файла .synced), а hub.json в бакете отличается от локального"
+    else:
+        why = "hub.json в бакете поменяли после последнего pull или push из этой папки — похоже, из другой рабочей копии"
+    raise SystemExit(
+        f"не заливаю: {why}\n{lines}\n"
+        "забрать боевой: python tools/hub/hub.py pull --force (локальные правки пропадут — перенеси их заново)\n"
+        "затереть боевой локальным: python tools/hub/hub.py push --overwrite"
+    )
+
+
 def megabytes(size):
     return f"{size / 1e6:.1f} МБ"
 
@@ -341,6 +435,12 @@ def cmd_push(args):
         raise SystemExit(1)
 
     prefix = f"live/hub/{directory.name}"
+    # Сверка с бакетом — до заливки файлов, чтобы при отказе ничего не уехало
+    remote = fetch(f"{SITE}/{prefix}/hub.json")
+    same = remote is not None and without_stamp(json.loads(remote)) == without_stamp(hub)
+    if remote is not None and not same and digest(remote) != read_synced(directory):
+        guard_bucket(json.loads(remote), hub, directory, args.overwrite)
+
     changed = False
     for name in sorted(used):
         local = directory / "files" / name
@@ -352,10 +452,10 @@ def cmd_push(args):
         if not args.dry_run:
             upload(local, f"{prefix}/files/{name}", "public, max-age=86400")
 
-    remote = fetch(f"{SITE}/{prefix}/hub.json")
-    same = remote is not None and without_stamp(json.loads(remote)) == without_stamp(hub)
     if same and not changed:
         print("в бакете уже то же самое — заливать нечего")
+        if not args.dry_run:
+            mark_synced(directory, remote)
     else:
         print("  ↑ hub.json")
         if not args.dry_run:
@@ -364,6 +464,7 @@ def cmd_push(args):
             upload(directory / "hub.json", f"{prefix}/hub.json", "no-cache")
             if fetch(f"{SITE}/{prefix}/hub.json") != (directory / "hub.json").read_bytes():
                 raise SystemExit("залил, но сайт отдаёт другой hub.json — проверь бакет")
+            mark_synced(directory, (directory / "hub.json").read_bytes())
     if args.dry_run:
         print("это была проверка (--dry-run): в бакет ничего не ушло")
     print(link(directory))
@@ -384,6 +485,7 @@ def cmd_pull(args):
     hub = json.loads(remote)
     (directory / "files").mkdir(parents=True, exist_ok=True)
     target.write_bytes(remote)
+    mark_synced(directory, remote)
     print(f"hub.json → {target}")
     if args.files:
         # Имя из бакета становится путём на диске, поэтому только безопасные имена
@@ -421,6 +523,8 @@ def main(argv=None):
     push = commands.add_parser("push", help="залить в бакет то, что изменилось")
     push.add_argument("--dry-run", action="store_true", help="показать, что уйдёт, и ничего не заливать")
     push.add_argument("--force", action="store_true", help="перезалить файлы, даже если размер совпал")
+    push.add_argument("--overwrite", action="store_true",
+                      help="затереть боевой hub.json локальным, даже если его меняли из другой копии")
     push.set_defaults(run=cmd_push)
 
     pull = commands.add_parser("pull", help="забрать hub.json из бакета")
