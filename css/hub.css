@@ -541,6 +541,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   margin-bottom: var(--space-md);
 }
 .block__head .block__title { margin: 0; }
+/* a long due date wraps by words instead of running off a phone */
+.block__head .pill { white-space: normal; }
 
 .chat {
   display: grid;
@@ -1009,7 +1011,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 /* ---------- useful ---------- */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--space-md);
 }
 .card {
@@ -1136,6 +1138,37 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .race__track.is-over .race__tag-text { display: none; }
   .text-btn { min-height: 40px; }
   .site-footer a { display: inline-flex; align-items: center; min-height: 40px; }
+}
+
+/* ---------- narrow phone: the homework reads across the whole width ---------- */
+@media (max-width: 480px) {
+  .container { padding: 0 0.75rem; }
+  .lesson { padding: 0.75rem; }
+
+  /* the author's photo gives up its column: small, beside the name in the first message */
+  .chat__thread { position: relative; display: block; }
+  .chat__avatar {
+    position: absolute;
+    z-index: 1;
+    top: calc(0.65rem + 1px);
+    left: calc(0.75rem + 1px);
+    bottom: auto;
+    width: 24px;
+    height: 24px;
+    font-size: 0.7rem;
+  }
+  .bubble { padding: 0.65rem 0.75rem 0.75rem; }
+  .bubble p.bubble__author {
+    display: flex;
+    align-items: center;
+    min-height: 24px;
+    padding-left: calc(24px + var(--space-xs));
+    margin-bottom: var(--space-xs);
+  }
+  .steps li { grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-xs); }
+  .steps__n { width: 20px; height: 20px; margin-top: 0.15rem; font-size: 0.7rem; }
+  /* a due date that wraps gets room between its lines; one line keeps its height */
+  .block__head .pill { line-height: 1.3; padding-top: 0.275rem; padding-bottom: 0.275rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
