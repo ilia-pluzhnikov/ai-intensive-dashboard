@@ -3,3 +3,6 @@
 *.csv
 live/
 __pycache__/
+*.session
+*.session-journal
+.env
