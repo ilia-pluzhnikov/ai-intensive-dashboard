@@ -333,11 +333,12 @@ class CheckTest(CliTest):
         self.assert_error(lambda d: d["author"].update(avatar="author.gif"), "author.avatar", ".gif")
 
     def test_chapters_format(self):
-        good = [{"t": "00:46:52", "title": "Git"}, {"t": "05:30", "title": "Начало"}]
+        # Как timecodeSeconds в js/hub.js: часы из одной-двух цифр, две части — минуты и секунды
+        good = [{"t": t, "title": "Глава"} for t in ("00:46:52", "1:05:10", "05:30", "5:30", "46:52")]
         self.assertEqual(self.check(lambda d: d["lessons"][0].update(chapters=good))[0], [])
         self.assert_error(lambda d: d["lessons"][0].update(chapters="00:46:52 Git"), "урок 1.chapters", "список")
         self.assert_error(lambda d: d["lessons"][0].update(chapters=["Git"]), "урок 1.chapters[0]", "объект")
-        for bad in ("46:52:1", "0:61:00", "4652", "", None):
+        for bad in ("46:52:1", "0:61:00", "75:00", "001:00:00", "4652", "", None):
             self.assert_error(lambda d: d["lessons"][0].update(chapters=[{"t": bad, "title": "Git"}]),
                               "урок 1.chapters[0].t", "ЧЧ:ММ:СС")
         self.assert_error(lambda d: d["lessons"][0].update(chapters=[{"t": "01:00", "title": " "}]),
@@ -404,11 +405,11 @@ TRANSCRIPT = "\n".join([
     "## Оглавление",
     "",
     "- **00:00:00** — Начало",
+    "- **5:30** — Без часов, как на YouTube",
     "- **00:46:52** – Git и история",
     "- **01:02:52** - Push и pull",
     "- **01:05:10** − Минус вместо тире",
     "- 1:10:05 — Без звёздочек",
-    "- **01:20** — Без секунд",
     "- **Приложение** — не глава, а ссылка на файл",
     "",
     "### Подраздел внутри оглавления",
@@ -422,13 +423,17 @@ TRANSCRIPT = "\n".join([
 
 TRANSCRIPT_CHAPTERS = [
     {"t": "00:00:00", "title": "Начало"},
+    {"t": "5:30", "title": "Без часов, как на YouTube"},
     {"t": "00:46:52", "title": "Git и история"},
     {"t": "01:02:52", "title": "Push и pull"},
     {"t": "01:05:10", "title": "Минус вместо тире"},
     {"t": "01:10:05", "title": "Без звёздочек"},
-    {"t": "01:20:00", "title": "Без секунд"},
     {"t": "01:30:00", "title": "Ещё глава"},
 ]
+
+
+def toc(*lines):
+    return "\n".join(["## Оглавление", "", *lines, ""])
 
 
 class TocChaptersTest(unittest.TestCase):
@@ -438,6 +443,28 @@ class TocChaptersTest(unittest.TestCase):
     def test_no_section_and_an_empty_section(self):
         self.assertIsNone(hub.toc_chapters("# Урок\n\n## Начало\n\n- **00:01:00** — тема\n"))
         self.assertEqual(hub.toc_chapters("## Оглавление\n\nскоро будет\n\n## Начало\n"), [])
+
+    def test_two_parts_are_minutes_and_seconds_as_on_the_page(self):
+        for written in ("46:52", "05:30", "5:30"):
+            self.assertEqual(hub.toc_chapters(toc(f"- **{written}** — Тема")), [{"t": written, "title": "Тема"}])
+        # Больше 59 минут без часов страница не прочтёт — это не глава
+        self.assertEqual(hub.toc_chapters(toc("- **75:00** — Тема")), [])
+
+    def test_markup_stays_out_of_the_title(self):
+        for line in ("- **00:46:52 — Тема**", "- **00:46:52** — **Тема**", "- __00:46:52__ — __Тема__",
+                     "- **00:46:52–00:50:00** — Тема", "- **00:46:52** -- Тема", "- `00:46:52` — Тема",
+                     "1. **00:46:52** — Тема"):
+            self.assertEqual(hub.toc_chapters(toc(line)), [{"t": "00:46:52", "title": "Тема"}], line)
+        self.assertEqual(hub.toc_chapters(toc("- **00:46:52** — Работа с **Git**")),
+                         [{"t": "00:46:52", "title": "Работа с Git"}])
+
+    def test_lines_that_do_not_read_are_collected(self):
+        skipped = []
+        self.assertEqual(hub.toc_chapters(TRANSCRIPT, skipped), TRANSCRIPT_CHAPTERS)
+        self.assertEqual(skipped, ["- **Приложение** — не глава, а ссылка на файл"])
+        skipped = []
+        hub.toc_chapters(toc("- **00:46:52**: Тема", "- 00:50:00 Тема", "### Часть", "- **00:55:00** — ****"), skipped)
+        self.assertEqual(skipped, ["- **00:46:52**: Тема", "- 00:50:00 Тема", "- **00:55:00** — ****"])
 
 
 class ChaptersCommandTest(CliTest):
@@ -473,6 +500,31 @@ class ChaptersCommandTest(CliTest):
         code, _ = self.cli("chapters", "9")
         self.assertIn("урока 9 нет", code)
         self.assertEqual(self.local_hub(), sample_hub())
+
+    def test_says_how_many_lines_it_skipped(self):
+        code, printed = self.cli("chapters", "1")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("пропущено строк — 1", printed)
+        self.assertIn("«- **Приложение** — не глава, а ссылка на файл»", printed)
+
+    def test_finds_the_transcript_behind_the_notes(self):
+        data = sample_hub()
+        data["lessons"][0]["materials"].insert(1, {"type": "text", "title": "Конспект", "file": "lesson-1-notes.md"})
+        hub.save(self.dir, data)
+        (self.dir / "files" / "lesson-1-notes.md").write_text("# Конспект\n\nбез оглавления\n", encoding="utf-8")
+        code, printed = self.cli("chapters", "1")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.local_hub()["lessons"][0]["chapters"], TRANSCRIPT_CHAPTERS)
+
+    def test_odd_data_gives_messages_not_tracebacks(self):
+        data = sample_hub()
+        data["lessons"][1]["materials"] = None
+        hub.save(self.dir, data)
+        code, _ = self.cli("chapters", "2")
+        self.assertIn("расшифровки", code)
+        (self.dir / "files" / "lesson-1-transcript.md").write_bytes(toc("- **00:00:01** — Тема").encode("cp1251"))
+        code, _ = self.cli("chapters", "1")
+        self.assertIn("UTF-8", code)
 
 
 class LinkTest(CliTest):

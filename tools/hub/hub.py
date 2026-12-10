@@ -18,7 +18,8 @@
 
 hub.json правится руками; длинный текст домашки проще внести командой homework,
 оглавление записи — командой chapters: она читает раздел «## Оглавление»
-расшифровки урока (материал text с файлом .md) со строками «- **00:46:52** — тема».
+расшифровки урока (материал text с файлом .md) со строками «- **00:46:52** — тема»;
+время без часов («46:52») — минуты и секунды, как на YouTube и на странице.
 push не затирает hub.json, который в бакете поменяли из другой рабочей копии:
 рядом с hub.json лежит .synced — sha256 боевого hub.json после последнего pull
 или push. Залить свой поверх чужих правок: push --overwrite.
@@ -53,13 +54,17 @@ URL_RE = re.compile(r"^https?://[^\s\"'<>]+$")
 
 MATERIAL_TYPES = {"video", "slides", "pdf", "text", "clip", "link"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-CHAPTER_TIME_RE = re.compile(r"^(?:\d{2}:)?[0-5]\d:[0-5]\d$")
+# Время главы — как TIMECODE_RE в js/hub.js: ЧЧ:ММ:СС (часы из одной-двух цифр)
+# или две части — минуты и секунды, как в оглавлениях YouTube
+TIME = r"(?:\d{1,2}:[0-5]\d|[0-5]?\d):[0-5]\d"
+CHAPTER_TIME_RE = re.compile(rf"^{TIME}$")
 LINK_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
 # Оглавление расшифровки: «## Оглавление», под ним строки «- **00:46:52** — тема»;
-# тире любое, звёздочки не обязательны, время без секунд (ЧЧ:ММ) дополняется «:00»
+# тире любое, разметка вокруг времени не обязательна, у диапазона берётся начало
 TOC_HEAD_RE = re.compile(r"^##\s+Оглавление\s*:?\s*$", re.IGNORECASE)
+DASH = r"[-\u2010-\u2015\u2212]"
 TOC_LINE_RE = re.compile(
-    r"^\s*[-*+]\s+(?:\*\*)?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?:\*\*)?\s*[-\u2010-\u2015\u2212]\s*(\S.*?)\s*$")
+    rf"^\s*(?:[-*+]|\d+[.)])\s+(?:\*\*|__|`)?({TIME})(?:\s*{DASH}\s*{TIME})?(?:\*\*|__|`)?\s*{DASH}+\s*(\S.*?)\s*$")
 
 # Ключи, которые читает страница (js/hub.js); любой другой — скорее всего опечатка
 KNOWN_KEYS = {
@@ -164,8 +169,11 @@ def find_lesson(hub, number):
     return lesson
 
 
-def toc_chapters(text):
-    """Главы из раздела «## Оглавление» расшифровки: [{t, title}]; None — если раздела нет."""
+def toc_chapters(text, skipped=None):
+    """Главы из раздела «## Оглавление» расшифровки: [{t, title}]; None — если раздела нет.
+
+    skipped — список, куда сложить строки раздела, которые не прочитались как глава.
+    """
     chapters = None
     for line in text.splitlines():
         if chapters is None:
@@ -175,9 +183,15 @@ def toc_chapters(text):
         if re.match(r"^#{1,2}\s", line):
             break
         found = TOC_LINE_RE.match(line)
-        if found:
-            hours, minutes, seconds, title = found.groups()
-            chapters.append({"t": f"{int(hours):02d}:{minutes}:{seconds or '00'}", "title": title})
+        # Страница показывает заголовок как есть, поэтому звёздочки разметки снимаются
+        title = re.sub(r"^__|__$", "", found.group(2).replace("**", "")).strip() if found else ""
+        if title:
+            # Часы выравниваются до двух цифр; «46:52» — минуты и секунды — остаётся как написано
+            parts = found.group(1).split(":")
+            time = f"{int(parts[0]):02d}:{parts[1]}:{parts[2]}" if len(parts) == 3 else found.group(1)
+            chapters.append({"t": time, "title": title})
+        elif line.strip() and not line.lstrip().startswith("#") and skipped is not None:
+            skipped.append(line.strip())
     return chapters
 
 
@@ -570,21 +584,37 @@ def cmd_chapters(args):
         save(directory, hub)
         print(f"урок {args.lesson}: оглавление убрано — дальше check и push")
         return
-    name = next((m["file"] for m in lesson.get("materials", []) if isinstance(m, dict) and m.get("type") == "text"
-                 and str(m.get("file", "")).lower().endswith(".md")), None)
-    if name is None:
+    materials = lesson.get("materials")
+    names = [m["file"] for m in (materials if isinstance(materials, list) else [])
+             if isinstance(m, dict) and m.get("type") == "text" and str(m.get("file", "")).lower().endswith(".md")]
+    if not names:
         raise SystemExit(f"у урока {args.lesson} нет расшифровки — материала типа text с файлом .md")
-    path = directory / "files" / name
-    if not path.is_file():
-        raise SystemExit(f"нет файла files/{name} — забери файлы: python tools/hub/hub.py pull --files")
-    chapters = toc_chapters(path.read_text(encoding="utf-8-sig"))
+    # Конспект может стоять перед расшифровкой: берётся первый файл, где есть оглавление
+    chapters, skipped, trouble = None, [], []
+    for name in names:
+        path = directory / "files" / name
+        if not path.is_file():
+            trouble.append(f"нет файла files/{name} — забери файлы: python tools/hub/hub.py pull --files")
+            continue
+        try:
+            chapters = toc_chapters(path.read_text(encoding="utf-8-sig"), skipped)
+        except UnicodeDecodeError:
+            trouble.append(f"files/{name} не в UTF-8 — пересохрани его в UTF-8")
+            continue
+        if chapters is not None:
+            break
     if chapters is None:
-        raise SystemExit(f"в files/{name} нет раздела «## Оглавление»")
+        raise SystemExit(trouble[0] if trouble else
+                         f"в {and_list([f'files/{name}' for name in names])} нет раздела «## Оглавление»")
+    examples = "; ".join(f"«{line if len(line) <= 70 else line[:69] + '…'}»" for line in skipped[:3])
     if not chapters:
-        raise SystemExit(f"в разделе «## Оглавление» файла files/{name} нет строк вида «- **00:46:52** — тема»")
+        raise SystemExit(f"в разделе «## Оглавление» файла files/{name} нет строк вида «- **00:46:52** — тема»"
+                         + (f"\nне прочитались: {examples}" if examples else ""))
     lesson["chapters"] = chapters
     save(directory, hub)
     print(f"урок {args.lesson}: записано глав — {len(chapters)}, дальше check и push")
+    if skipped:
+        print(f"  ! в оглавлении пропущено строк — {len(skipped)}, не похожих на «- **00:46:52** — тема»: {examples}")
 
 
 def cmd_push(args):
