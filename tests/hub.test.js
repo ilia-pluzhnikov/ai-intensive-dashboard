@@ -6,6 +6,7 @@ const {
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
+  parseCallTime, moscowNow, callHeading, localCallTime,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -166,11 +167,79 @@ test('pickLesson: a locked or unknown lesson is never selected', () => {
   assert.equal(pickLesson(lessons, ['nope']), 1);
 });
 
-test('nextLesson: the first lesson without materials dated today or later', () => {
-  assert.equal(nextLesson(lessons, '2026-12-05'), 3);
-  assert.equal(nextLesson(lessons, '2026-12-08'), 3);
-  assert.equal(nextLesson(lessons, '2026-12-09'), 4);
-  assert.equal(nextLesson(lessons, '2026-12-12'), null);
+const CALL = { start: 17 * 60, end: 19 * 60 };
+const msk = (date, clock) => moscowNow(new Date(`${date}T${clock}:00+03:00`));
+
+test('parseCallTime: "17:00–19:00 МСК" → minutes of the Moscow day, anything else → null', () => {
+  assert.deepEqual(parseCallTime('17:00–19:00 МСК'), CALL);
+  assert.deepEqual(parseCallTime('9:30 - 11:00'), { start: 570, end: 660 });
+  assert.deepEqual(parseCallTime('17.00—19.00'), CALL);
+  assert.equal(parseCallTime('вечером'), null);
+  assert.equal(parseCallTime('19:00–17:00 МСК'), null);
+  assert.equal(parseCallTime('25:00–26:00'), null);
+  assert.equal(parseCallTime(''), null);
+  assert.equal(parseCallTime(undefined), null);
+});
+
+test('moscowNow: the day and the minute in Moscow, whatever the zone of the moment', () => {
+  assert.deepEqual(moscowNow(new Date('2026-12-11T14:00:00Z')), { date: '2026-12-11', minutes: 17 * 60 });
+  assert.deepEqual(moscowNow(new Date('2026-12-11T22:30:00Z')), { date: '2026-12-12', minutes: 90 });
+  assert.deepEqual(moscowNow(new Date('2026-12-12T00:30:00+10:00')), { date: '2026-12-11', minutes: 17 * 60 + 30 });
+});
+
+test('nextLesson: the first lesson whose call is not over yet, open or not', () => {
+  assert.equal(nextLesson(lessons, msk('2026-12-05', '12:00'), CALL), 3);
+  assert.equal(nextLesson(lessons, msk('2026-12-08', '18:59'), CALL), 3);
+  assert.equal(nextLesson(lessons, msk('2026-12-09', '12:00'), CALL), 4);
+  assert.equal(nextLesson(lessons, msk('2026-12-12', '12:00'), CALL), null);
+});
+
+test('nextLesson: homework posted ahead of the call does not move the call', () => {
+  const early = lessons.map(l => (l.n === 3 ? { ...l, homework: { text: 'Заранее' } } : l));
+  assert.equal(nextLesson(early, msk('2026-12-05', '12:00'), CALL), 3);
+  assert.equal(nextLesson(early, msk('2026-12-08', '17:30'), CALL), 3);
+});
+
+test('nextLesson: once the call is over the next lesson is up, the same evening', () => {
+  assert.equal(nextLesson(lessons, msk('2026-12-08', '19:00'), CALL), 4);
+  assert.equal(nextLesson(lessons, msk('2026-12-08', '23:00'), CALL), 4);
+});
+
+test('nextLesson: a call time that does not read lasts the whole day', () => {
+  assert.equal(nextLesson(lessons, msk('2026-12-08', '23:59'), null), 3);
+  assert.equal(nextLesson(lessons, msk('2026-12-09', '00:00'), null), 4);
+});
+
+test('nextLesson: a device in UTC+10 past its midnight still sees the call of the Moscow day', () => {
+  // 00:30 on the 12th in UTC+10 is 17:30 on the 11th in Moscow: lesson 4 is on air
+  assert.equal(nextLesson(lessons, moscowNow(new Date('2026-12-12T00:30:00+10:00')), CALL), 4);
+  // 09:30 on the 9th in UTC+10 is still the 9th in Moscow, 02:30: the call of the 8th is over
+  assert.equal(nextLesson(lessons, moscowNow(new Date('2026-12-09T09:30:00+10:00')), CALL), 4);
+});
+
+test('callHeading: the day of the call says today, then that it is on', () => {
+  const lesson = lessons[3];
+  assert.deepEqual(callHeading(lesson, msk('2026-12-09', '12:00'), CALL),
+    { label: 'Следующий созвон', date: 'Пт, 11 декабря' });
+  assert.deepEqual(callHeading(lesson, msk('2026-12-11', '10:00'), CALL),
+    { label: 'Сегодня созвон', date: 'Сегодня, 11 декабря' });
+  assert.deepEqual(callHeading(lesson, msk('2026-12-11', '17:00'), CALL),
+    { label: 'Созвон идёт сейчас', date: 'Сегодня, 11 декабря' });
+  assert.deepEqual(callHeading(lesson, msk('2026-12-11', '18:00'), null),
+    { label: 'Сегодня созвон', date: 'Сегодня, 11 декабря' });
+});
+
+test('localCallTime: the call in the device\'s own clock, nothing for Moscow time', () => {
+  assert.equal(localCallTime('2026-12-11', CALL, () => 7 * 60), '21:00–23:00');
+  assert.equal(localCallTime('2026-12-11', CALL, () => 3 * 60), '');
+  assert.equal(localCallTime('2026-12-11', CALL, () => 0), '14:00–16:00');
+  assert.equal(localCallTime('2026-12-11', null, () => 7 * 60), '');
+  assert.equal(localCallTime('нет', CALL, () => 7 * 60), '');
+});
+
+test('localCallTime: past local midnight the line names the local day', () => {
+  assert.equal(localCallTime('2026-12-11', CALL, () => 10 * 60), '00:00–02:00, 12 декабря');
+  assert.equal(localCallTime('2026-12-11', { start: 22 * 60, end: 23 * 60 + 30 }, () => 4 * 60), '23:00–00:30');
 });
 
 test('materialHref: a hub file resolves under the key, an odd name is refused', () => {

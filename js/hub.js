@@ -164,10 +164,68 @@
     return lesson ? Number(lesson.n) : null;
   }
 
-  /** The upcoming call: the first lesson without materials dated today or later */
-  function nextLesson(lessons, today) {
-    const lesson = lessons.find(l => !isOpen(l) && l.date >= today);
+  // Moscow keeps UTC+3 all year: the calls are set in its time
+  const MSK_OFFSET = 3 * 60;
+  const pad2 = n => String(n).padStart(2, '0');
+
+  /** "17:00–19:00 МСК" → { start, end } in minutes of the Moscow day; null when it does not read */
+  function parseCallTime(text) {
+    const m = /(\d{1,2})[:.](\d{2})\s*[–—-]\s*(\d{1,2})[:.](\d{2})/.exec(text || '');
+    if (!m) return null;
+    const [h1, m1, h2, m2] = m.slice(1).map(Number);
+    const start = h1 * 60 + m1;
+    const end = h2 * 60 + m2;
+    if (h1 > 23 || h2 > 24 || m1 > 59 || m2 > 59 || end <= start || end > 24 * 60) return null;
+    return { start, end };
+  }
+
+  /** A moment → the day ("2026-12-11") and the minute of that day in Moscow, whatever the device's zone */
+  function moscowNow(moment) {
+    const t = new Date(moment.getTime() + MSK_OFFSET * 60000);
+    return {
+      date: `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`,
+      minutes: t.getUTCHours() * 60 + t.getUTCMinutes(),
+    };
+  }
+
+  /**
+   * The upcoming call: the first lesson whose call is not over in Moscow, open or not —
+   * homework posted ahead must not skip the call. A call time that does not read lasts all day
+   */
+  function nextLesson(lessons, now, call) {
+    const lesson = lessons.find(l => ISO_RE.test(l.date || '')
+      && (l.date > now.date || (l.date === now.date && (!call || now.minutes < call.end))));
     return lesson ? lesson.n : null;
+  }
+
+  /** The head of the hero card: what the call is to today, and its day */
+  function callHeading(lesson, now, call) {
+    if (lesson.date !== now.date) {
+      return { label: 'Следующий созвон', date: `${weekday(lesson.date, true)}, ${formatDate(lesson.date)}` };
+    }
+    const on = Boolean(call) && now.minutes >= call.start;
+    return { label: on ? 'Созвон идёт сейчас' : 'Сегодня созвон', date: `Сегодня, ${formatDate(lesson.date)}` };
+  }
+
+  /**
+   * The call by the device's clock: "21:00–23:00", with the day when it falls on
+   * another one; '' when the device keeps Moscow time or the time did not read.
+   * offsetOf(moment) is the device's offset from UTC in minutes, east positive
+   */
+  function localCallTime(iso, call, offsetOf) {
+    const m = ISO_RE.exec(iso || '');
+    if (!m || !call) return '';
+    const day = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const startUtc = day + (call.start - MSK_OFFSET) * 60000;
+    const endUtc = day + (call.end - MSK_OFFSET) * 60000;
+    const offset = offsetOf(new Date(startUtc));
+    if (offset === MSK_OFFSET) return '';
+    const local = (utc, shift) => new Date(utc + shift * 60000);
+    const clock = t => `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
+    const start = local(startUtc, offset);
+    const startIso = start.toISOString().slice(0, 10);
+    const time = `${clock(start)}–${clock(local(endUtc, offsetOf(new Date(endUtc))))}`;
+    return startIso === iso ? time : `${time}, ${formatDate(startIso)}`;
   }
 
   /** Where a material leads: a file of the hub or an external http(s) link */
@@ -313,19 +371,21 @@
 
   // ---- Markup ----
 
-  function renderHero(hub, next) {
+  /** `when` is the head of the call card (callHeading) and `local`, the call by the device's clock */
+  function renderHero(hub, next, when) {
     const links = hub.links || {};
     const quick = [['playlist', 'Плейлист записей'], ['chat', 'Чат потока']]
       .filter(([name]) => URL_RE.test(links[name] || ''))
       .map(([name, title]) => `<a class="text-btn" href="${esc(links[name])}" ${EXTERNAL}>${title} ${icon('out')}</a>`)
       .join('');
+    const local = next && when.local ? `<span class="next-card__local">по&nbsp;твоему времени ${esc(when.local)}</span>` : '';
     const call = next ? `
-      <p class="next-card__label">Следующий созвон</p>
-      <p class="next-card__date">${weekday(next.date, true)}, ${formatDate(next.date)}</p>
-      ${hub.callTime ? `<p class="next-card__time">${esc(hub.callTime)}</p>` : ''}
+      <p class="next-card__label">${when.label}</p>
+      <p class="next-card__date">${when.date}</p>
+      ${hub.callTime ? `<p class="next-card__time">${esc(hub.callTime)}${local}</p>` : ''}
       <p class="next-card__topic">${esc(next.title)}</p>` : '';
     const card = call || quick ? `
-      <aside class="next-card" aria-label="${next ? 'Следующий созвон' : 'Ссылки потока'}">
+      <aside class="next-card" aria-label="${next ? when.label : 'Ссылки потока'}">
         ${call}
         ${quick ? `<div class="next-card__links">${quick}</div>` : ''}
       </aside>` : '';
@@ -698,13 +758,10 @@
 
   // ---- Browser only below ----
 
-  /** Today as YYYY-MM-DD; ?now=YYYY-MM-DD previews another day, as on the dashboard */
-  function todayIso(params) {
+  /** "Now" for the calls; ?now=YYYY-MM-DD previews another day — its noon in Moscow */
+  function callNow(params) {
     const preview = params.get('now');
-    if (ISO_RE.test(preview || '')) return preview;
-    const now = new Date();
-    const pad = n => String(n).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00+03:00`) : new Date();
   }
 
   /** "Now" for the dragon clock; ?now=YYYY-MM-DD previews another day, as on the dashboard */
@@ -782,13 +839,19 @@
   function mount(main, hub, base, params) {
     const lessons = (hub.lessons || []).slice().sort((a, b) => a.n - b.n);
     const byNumber = n => lessons.find(l => Number(l.n) === Number(n));
-    const next = nextLesson(lessons, todayIso(params));
+    const now = moscowNow(callNow(params));
+    const call = parseCallTime(hub.callTime);
+    const next = byNumber(nextLesson(lessons, now, call));
+    const when = next && {
+      ...callHeading(next, now, call),
+      local: localCallTime(next.date, call, moment => -moment.getTimezoneOffset()),
+    };
 
     // The lesson from the link wins, then the tab the student was on last time
     const linked = linkedLesson();
     const selected = pickLesson(lessons, [linked, readStored(STORE_LESSON)]);
 
-    main.innerHTML = renderHero(hub, byNumber(next))
+    main.innerHTML = renderHero(hub, next, when)
       + renderLessons(hub, lessons, selected, base)
       + renderProgress()
       + renderUseful(hub.useful, base);
@@ -1011,6 +1074,7 @@
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
+    parseCallTime, moscowNow, callHeading, localCallTime,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

@@ -279,6 +279,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   font-feature-settings: 'tnum' 1, 'zero' 1;
   margin-bottom: var(--space-sm);
 }
+/* the same call by the student's own clock, when it is not Moscow's */
+.next-card__local { display: block; margin-top: 0.15rem; font-family: var(--font-body); font-size: 0.8125rem; }
 .next-card__topic { font-size: 0.95rem; line-height: 1.45; margin-bottom: 0; }
 .next-card__links {
   display: flex;
