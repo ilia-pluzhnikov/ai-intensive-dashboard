@@ -349,20 +349,23 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   font-feature-settings: 'tnum' 1, 'zero' 1;
   white-space: nowrap;
 }
-.tab:hover:not(:disabled) { border-color: rgba(255, 119, 21, 0.5); }
+.tab:hover:not([aria-disabled="true"]) { border-color: rgba(255, 119, 21, 0.5); }
 .tab[aria-selected="true"] {
   border-color: var(--color-primary);
   background: rgba(255, 119, 21, 0.14);
   box-shadow: inset 0 -3px 0 var(--color-primary);
 }
 .tab[aria-selected="true"] .tab__date { color: var(--color-peach); }
-.tab:disabled {
+.tab[aria-disabled="true"] {
   border-color: var(--color-border);
   background: transparent;
   color: var(--color-text-dim);
   cursor: not-allowed;
 }
-.tab:disabled .tab__date { opacity: 0.8; }
+.tab[aria-disabled="true"] .tab__date { opacity: 0.8; }
+/* a press on a locked tab: when it opens, in a quiet line under the tabs */
+.tabs__hint { margin: 0; font-size: 0.875rem; line-height: 1.45; color: var(--color-text-dim); }
+.tabs__hint:not(:empty) { margin-bottom: var(--space-sm); }
 
 /* ---------- the selected lesson: head, then blocks one under another ---------- */
 .lesson {

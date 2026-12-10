@@ -6,7 +6,7 @@ const {
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
-  parseCallTime, moscowNow, callHeading, localCallTime,
+  parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -150,21 +150,67 @@ test('isOpen: materials or homework open a lesson, a bare title does not', () =>
   assert.equal(isOpen({ extras: [{ title: 'Тренажёр', url: 'https://claude.ai/artifact/x' }] }), true);
 });
 
-test('pickLesson: the first open lesson when nothing is asked for', () => {
-  assert.equal(pickLesson(lessons, []), 1);
-  assert.equal(pickLesson(lessons), 1);
-  assert.equal(pickLesson(lessons.slice(2), [3]), null);
+test('pickLesson: the first visit opens the newest open lesson', () => {
+  assert.equal(pickLesson(lessons, {}), 2);
+  assert.equal(pickLesson(lessons), 2);
+  assert.equal(pickLesson(lessons.slice().reverse(), {}), 2);
+  assert.equal(pickLesson(lessons.slice(2), { linked: '3' }), null);
 });
 
-test('pickLesson: the lesson from the link wins, then the remembered one', () => {
-  assert.equal(pickLesson(lessons, ['2', '1']), 2);
-  assert.equal(pickLesson(lessons, [null, '2']), 2);
+test('pickLesson: the lesson from the link wins when it is open', () => {
+  assert.equal(pickLesson(lessons, { linked: '1', remembered: '2', seen: '2' }), 1);
+  assert.equal(pickLesson(lessons, { linked: '1' }), 1);
+});
+
+test('pickLesson: a lesson newer than any seen beats the remembered tab', () => {
+  assert.equal(pickLesson(lessons, { remembered: '1', seen: '1' }), 2);
+});
+
+test('pickLesson: nothing new since last time — the tab the student was on', () => {
+  assert.equal(pickLesson(lessons, { remembered: '1', seen: '2' }), 1);
 });
 
 test('pickLesson: a locked or unknown lesson is never selected', () => {
-  assert.equal(pickLesson(lessons, ['3', '2']), 2);
-  assert.equal(pickLesson(lessons, ['99', null]), 1);
-  assert.equal(pickLesson(lessons, ['nope']), 1);
+  assert.equal(pickLesson(lessons, { linked: '3', remembered: '1', seen: '2' }), 1);
+  assert.equal(pickLesson(lessons, { linked: '99', seen: '2' }), 2);
+  assert.equal(pickLesson(lessons, { linked: 'nope', remembered: '3', seen: '2' }), 2);
+  assert.equal(pickLesson(lessons, { remembered: '1', seen: 'мусор' }), 2);
+});
+
+// A fake localStorage: what was written, and nothing else
+const fakeStorage = () => {
+  const map = new Map();
+  return { map, getItem: name => (map.has(name) ? map.get(name) : null), setItem: (name, value) => map.set(name, value) };
+};
+
+test('lessonMemory: each hub keeps its own tab and its own newest lesson seen', () => {
+  const storage = fakeStorage();
+  const mine = lessonMemory(storage, KEY);
+  const other = lessonMemory(storage, OTHER);
+  mine.remember(3);
+  assert.equal(mine.tab(), '3');
+  assert.equal(mine.seen(), '3');
+  assert.equal(other.tab(), null);
+  assert.equal(other.seen(), null);
+  assert.deepEqual([...storage.map.keys()].sort(), [`hub-latest:${KEY}`, `hub-lesson:${KEY}`]);
+});
+
+test('lessonMemory: the newest lesson seen only grows, the old shared key is not read', () => {
+  const storage = fakeStorage();
+  storage.setItem('hub-lesson', '2');
+  const memory = lessonMemory(storage, KEY);
+  assert.equal(memory.tab(), null);
+  memory.remember(3);
+  memory.remember(1);
+  assert.equal(memory.tab(), '1');
+  assert.equal(memory.seen(), '3');
+});
+
+test('lockedNote: before and on the day of the call — when it opens; after it — the recording is on its way', () => {
+  assert.equal(lockedNote(lessons[3], '2026-12-09'), 'Урок 4 откроется после созвона 11 декабря');
+  assert.equal(lockedNote(lessons[3], '2026-12-11'), 'Урок 4 откроется после созвона 11 декабря');
+  assert.equal(lockedNote(lessons[3], '2026-12-12'), 'Урок 4 откроется, когда появится запись');
+  assert.equal(lockedNote({ n: 5 }, '2026-12-12'), 'Урок 5 откроется после созвона');
 });
 
 const CALL = { start: 17 * 60, end: 19 * 60 };
@@ -369,19 +415,33 @@ test('renderLesson: the reply card has a live region that repeats the copy feedb
 });
 
 test('renderTabs: exactly one tab is selected, and only it is in the tab order', () => {
-  const html = renderTabs(lessons, 2);
+  const html = renderTabs(lessons, 2, '2026-12-05');
   assert.equal((html.match(/aria-selected="true"/g) || []).length, 1);
+  assert.equal((html.match(/tabindex="0"/g) || []).length, 1);
   assert.ok(/id="tab-2" data-lesson="2"\s+aria-selected="true" aria-controls="lesson-panel" tabindex="0"/.test(html));
   assert.ok(/id="tab-1" data-lesson="1"\s+aria-selected="false" aria-controls="lesson-panel" tabindex="-1"/.test(html));
 });
 
-test('renderTabs: a lesson with nothing to show is a disabled tab that cannot be picked', () => {
-  const html = renderTabs(lessons, 1);
+test('renderTabs: a locked tab is aria-disabled, out of the tab order, and says when it opens', () => {
+  const html = renderTabs(lessons, 1, '2026-12-05');
   const locked = html.slice(html.indexOf('id="tab-3"'), html.indexOf('id="tab-4"'));
-  assert.ok(locked.includes('disabled'));
+  assert.ok(locked.includes('aria-disabled="true"'));
+  assert.ok(!/\sdisabled[\s>]/.test(locked));
+  assert.ok(locked.includes('tabindex="-1"'));
   assert.ok(!locked.includes('data-lesson'));
-  assert.ok(locked.includes('Откроется после созвона 8 декабря'));
+  assert.ok(locked.includes('title="Урок 3 откроется после созвона 8 декабря"'));
   assert.ok(locked.includes('8 дек'));
+});
+
+test('renderTabs: after the date of its call a locked tab waits for the recording', () => {
+  const html = renderTabs(lessons, 1, '2026-12-09');
+  assert.ok(html.includes('title="Урок 3 откроется, когда появится запись"'));
+  assert.ok(html.includes('title="Урок 4 откроется после созвона 11 декабря"'));
+});
+
+test('renderTabs: under the tabs an empty status line waits for a press on a locked one', () => {
+  const html = renderTabs(lessons, 1, '2026-12-05');
+  assert.ok(/<\/div>\s*<p class="tabs__hint" id="tabs-hint" role="status"><\/p>$/.test(html.trim()));
 });
 
 test('renderLesson: the head names the lesson, its week and its day', () => {

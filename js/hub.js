@@ -10,7 +10,8 @@
  * tools/hub/hub.py.
  *
  * Lessons are tabs: exactly one is selected, a lesson that has nothing to
- * show yet is locked. The tab you were on is remembered. Homework reads as
+ * show yet is locked. A lesson new to the student opens first, otherwise the
+ * tab they were on; both are remembered per hub. Homework reads as
  * a chat: messages from the teacher, the student's move beside them.
  *
  * The dragon race is drawn here in the site's own style from the same live
@@ -26,7 +27,9 @@
   const URL_RE = /^https?:\/\/[^\s"'<>]+$/;
   const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
   const STORE_KEY = 'hub-key';
+  // Per hub: these and ":<key>" name the tab a student was on and the newest lesson they saw
   const STORE_LESSON = 'hub-lesson';
+  const STORE_LATEST = 'hub-latest';
 
   // The race: live data only. The repo copy has no checkins and would draw everyone at zero
   const RACE_URL = './live/data.json';
@@ -153,15 +156,44 @@
   }
 
   /**
-   * The tab selected on arrival: the first wanted lesson that is open
-   * (the one from the link, then the one remembered), otherwise the first open one
+   * The tab selected on arrival: the open lesson from the link; else the newest
+   * open lesson when it is newer than any this student has seen (a first visit
+   * included); else the tab they were on last time; else the newest open one.
+   * `seen` is the highest open lesson they have seen, as lessonMemory keeps it
    */
-  function pickLesson(lessons, wanted) {
+  function pickLesson(lessons, { linked, remembered, seen } = {}) {
     const open = lessons.filter(isOpen);
-    const asked = (wanted || []).filter(n => n !== null && n !== undefined && n !== '');
-    const hit = asked.map(n => open.find(l => Number(l.n) === Number(n))).find(Boolean);
-    const lesson = hit || open[0];
+    const find = n => (n === null || n === undefined || n === '' ? null : open.find(l => Number(l.n) === Number(n)));
+    const newest = open.reduce((top, l) => (!top || Number(l.n) > Number(top.n) ? l : top), null);
+    const fresh = newest && !(Number(seen) >= Number(newest.n)) ? newest : null;
+    const lesson = find(linked) || fresh || find(remembered) || newest;
     return lesson ? Number(lesson.n) : null;
+  }
+
+  /**
+   * What a student saw in one hub, kept apart from other hubs: the tab they were
+   * on and the highest open lesson they have seen. `storage` reads and writes as
+   * localStorage does
+   */
+  function lessonMemory(storage, key) {
+    const tabName = `${STORE_LESSON}:${key}`;
+    const seenName = `${STORE_LATEST}:${key}`;
+    return {
+      tab: () => storage.getItem(tabName),
+      seen: () => storage.getItem(seenName),
+      remember(n) {
+        storage.setItem(tabName, String(Number(n)));
+        if (!(Number(storage.getItem(seenName)) >= Number(n))) storage.setItem(seenName, String(Number(n)));
+      },
+    };
+  }
+
+  /** Why a locked tab does not open: up to the day of its call — when it will; after it — the recording is on its way */
+  function lockedNote(lesson, today) {
+    const n = Number(lesson.n);
+    const when = formatDate(lesson.date);
+    if (when && today && lesson.date < today) return `Урок ${n} откроется, когда появится запись`;
+    return `Урок ${n} откроется после созвона${when ? ` ${when}` : ''}`;
   }
 
   // Moscow keeps UTC+3 all year: the calls are set in its time
@@ -403,16 +435,19 @@
       </section>`;
   }
 
-  /** One tab per lesson; a lesson that is not open yet is a disabled tab under a lock */
-  function renderTabs(lessons, selected) {
+  /**
+   * One tab per lesson; a lesson that is not open yet is a tab under a lock. It
+   * is aria-disabled rather than disabled, so a press on it can say when it opens:
+   * the line under the tabs. `today` is the Moscow day
+   */
+  function renderTabs(lessons, selected, today) {
     const tabs = lessons.map(lesson => {
       const n = Number(lesson.n);
       const date = formatDate(lesson.date, true);
       if (!isOpen(lesson)) {
-        const when = formatDate(lesson.date);
         return `
-          <button class="tab" type="button" role="tab" id="tab-${n}" aria-selected="false" disabled
-            title="Откроется после созвона${when ? ` ${when}` : ''}">
+          <button class="tab" type="button" role="tab" id="tab-${n}" aria-selected="false" aria-disabled="true" tabindex="-1"
+            data-locked="${n}" title="${esc(lockedNote(lesson, today))}">
             <span class="tab__name">Урок ${n}</span>
             <span class="tab__date">${icon('lock')}${date}</span>
           </button>`;
@@ -425,7 +460,8 @@
           <span class="tab__date">${date}</span>
         </button>`;
     });
-    return `<div class="tabs" role="tablist" aria-label="Уроки потока">${tabs.join('')}</div>`;
+    return `<div class="tabs" role="tablist" aria-label="Уроки потока">${tabs.join('')}</div>
+          <p class="tabs__hint" id="tabs-hint" role="status"></p>`;
   }
 
   function renderMaterial(material, base) {
@@ -567,7 +603,7 @@
       ${renderHomework(lesson, hub, base)}`;
   }
 
-  function renderLessons(hub, lessons, selected, base) {
+  function renderLessons(hub, lessons, selected, base, today) {
     const lesson = lessons.find(l => Number(l.n) === Number(selected));
     const panel = lesson
       ? renderLesson(lesson, hub, base)
@@ -576,7 +612,7 @@
       <section class="section section--first" id="lessons">
         <div class="container">
           <h2 class="sr-only">Уроки</h2>
-          ${renderTabs(lessons, selected)}
+          ${renderTabs(lessons, selected, today)}
           <div class="lesson" id="lesson-panel" role="tabpanel"${lesson ? ` aria-labelledby="tab-${Number(selected)}"` : ''}>
             ${panel}
           </div>
@@ -836,7 +872,7 @@
     return match ? match[1] : null;
   }
 
-  function mount(main, hub, base, params) {
+  function mount(main, hub, base, params, key) {
     const lessons = (hub.lessons || []).slice().sort((a, b) => a.n - b.n);
     const byNumber = n => lessons.find(l => Number(l.n) === Number(n));
     const now = moscowNow(callNow(params));
@@ -847,18 +883,33 @@
       local: localCallTime(next.date, call, moment => -moment.getTimezoneOffset()),
     };
 
-    // The lesson from the link wins, then the tab the student was on last time
+    // The lesson from the link wins, then a lesson newer than any seen, then the tab of last time
+    const memory = lessonMemory({ getItem: readStored, setItem: writeStored }, key);
     const linked = linkedLesson();
-    const selected = pickLesson(lessons, [linked, readStored(STORE_LESSON)]);
+    const selected = pickLesson(lessons, { linked, remembered: memory.tab(), seen: memory.seen() });
+    let current = selected;
 
     main.innerHTML = renderHero(hub, next, when)
-      + renderLessons(hub, lessons, selected, base)
+      + renderLessons(hub, lessons, selected, base, now.date)
       + renderProgress()
       + renderUseful(hub.useful, base);
 
     const section = main.querySelector('#lessons');
     const panel = main.querySelector('#lesson-panel');
+    const hint = main.querySelector('#tabs-hint');
     const tabs = [...main.querySelectorAll('.tab[data-lesson]')];
+
+    // A locked lesson asked for, by a press or by a link, says when it opens; true if it did
+    const explain = n => {
+      const lesson = byNumber(n);
+      hint.textContent = lesson && !isOpen(lesson) ? lockedNote(lesson, now.date) : '';
+      return Boolean(hint.textContent);
+    };
+
+    // The address names the selected tab, so the link to a lesson can be copied
+    const pointAt = n => {
+      history.replaceState(null, '', `${location.pathname}${location.search}${n ? `#lesson-${Number(n)}` : ''}`);
+    };
 
     const select = n => {
       const lesson = byNumber(n);
@@ -870,22 +921,28 @@
       });
       panel.innerHTML = renderLesson(lesson, hub, base);
       panel.setAttribute('aria-labelledby', `tab-${Number(lesson.n)}`);
-      writeStored(STORE_LESSON, String(Number(lesson.n)));
+      hint.textContent = '';
+      memory.remember(lesson.n);
+      current = Number(lesson.n);
       return true;
     };
 
-    // A tab the student picked also goes to the address, so the link to a lesson can be copied
+    // An open tab, even the one already selected, puts the hint of a locked one away
     const choose = tab => {
+      hint.textContent = '';
       if (tab.getAttribute('aria-selected') === 'true') return;
-      if (select(tab.dataset.lesson)) {
-        history.replaceState(null, '', `${location.pathname}${location.search}#lesson-${Number(tab.dataset.lesson)}`);
-      }
+      if (select(tab.dataset.lesson)) pointAt(tab.dataset.lesson);
     };
 
     main.addEventListener('click', event => {
       const tab = event.target.closest('.tab[data-lesson]');
       if (tab) {
         choose(tab);
+        return;
+      }
+      const locked = event.target.closest('.tab[data-locked]');
+      if (locked) {
+        explain(locked.dataset.locked);
         return;
       }
       const copy = event.target.closest('[data-copy-hw]');
@@ -904,13 +961,23 @@
       choose(tab);
     });
 
+    // A link to a locked or unknown lesson leaves the address naming the tab shown instead
     window.addEventListener('hashchange', () => {
       const n = linkedLesson();
-      if (n && select(n)) section.scrollIntoView();
+      if (!n) return;
+      if (select(n)) section.scrollIntoView();
+      else {
+        explain(n);
+        pointAt(current);
+      }
     });
 
-    if (selected) writeStored(STORE_LESSON, String(selected));
+    if (selected) memory.remember(selected);
     if (linked && Number(linked) === selected) section.scrollIntoView();
+    else if (linked) {
+      if (explain(linked)) section.scrollIntoView();
+      pointAt(selected);
+    }
 
     mountRace(main.querySelector('#race'), params, hub.cohort);
 
@@ -1054,7 +1121,7 @@
         return;
       }
       try {
-        mount(main, found.hub, `./live/hub/${found.key}/`, params);
+        mount(main, found.hub, `./live/hub/${found.key}/`, params, found.key);
       } catch (error) {
         console.error('Hub failed to mount:', error);
         trouble('broken');
@@ -1074,7 +1141,7 @@
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
-    parseCallTime, moscowNow, callHeading, localCallTime,
+    parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
