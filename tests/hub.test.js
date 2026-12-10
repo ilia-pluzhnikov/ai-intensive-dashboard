@@ -5,7 +5,7 @@ const path = require('node:path');
 const {
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
-  renderUseful, keyFromLink, findHub, renderGate, renderTrouble,
+  renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -457,6 +457,41 @@ test('renderRace: an odd avatar name gives a letter, a dropped student has no na
 
 test('renderRace: the dragon stands at the start before the cohort begins', () => {
   assert.ok(renderRace(race, new Date('2026-11-20T12:00:00')).includes('--dragon: 0.00%'));
+});
+
+test('renderRace: near the finish the dragon tag hangs left of its line', () => {
+  const early = renderRace(race, new Date('2026-12-10T12:00:00'));
+  assert.ok(early.includes('<div class="race__front">'));
+  for (const day of ['2026-12-22', '2026-12-25', '2027-01-10']) {
+    assert.ok(renderRace(race, new Date(`${day}T12:00:00`)).includes('<div class="race__front is-near">'), day);
+  }
+});
+
+test('renderRace: the tags are for the eye, the rig tells how far the dragon has run', () => {
+  const html = renderRace(race, new Date('2026-12-22T12:00:00'));
+  assert.equal((html.match(/<span class="race__tag" aria-hidden="true">/g) || []).length, 2);
+  assert.ok(html.includes('class="dragon-rig" role="img" aria-label="Дракон прошёл 62 % трека"'));
+  assert.ok(renderRace(race, new Date('2026-11-20T12:00:00')).includes('aria-label="Дракон прошёл 0 % трека"'));
+});
+
+test('renderRace: after the last day the track is over and says what it shows', () => {
+  const running = renderRace(race, new Date('2026-12-25T12:00:00'));
+  assert.ok(running.includes('<div class="race__track" '));
+  assert.ok(!running.includes('Поток завершён'));
+  const over = renderRace(race, new Date('2027-01-10T12:00:00'));
+  assert.ok(over.includes('<div class="race__track is-over" '));
+  const legend = over.indexOf('class="race__legend"');
+  const note = over.indexOf('<p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;25 декабря</p>');
+  assert.ok(legend > 0 && note > legend);
+});
+
+test('otherCohort: only two names that differ make the race someone else\'s', () => {
+  assert.equal(otherCohort('Поток #9', 'Поток #10'), true);
+  assert.equal(otherCohort('Поток #9', 'Поток #9'), false);
+  assert.equal(otherCohort(' Поток #9 ', 'Поток #9'), false);
+  assert.equal(otherCohort('', 'Поток #10'), false);
+  assert.equal(otherCohort(undefined, 'Поток #10'), false);
+  assert.equal(otherCohort('Поток #9', undefined), false);
 });
 
 test('renderDragon: every part of the rig has its layer file and its rule in the generated css', () => {

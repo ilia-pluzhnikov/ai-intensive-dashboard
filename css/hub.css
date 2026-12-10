@@ -758,6 +758,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   color: var(--chart-peach);
 }
 .race__finish .race__tag { left: auto; right: 0.5rem; color: var(--chart-green); }
+/* near the finish the dragon's tag hangs left of its line, clear of the finish tag */
+.race__front.is-near .race__tag { left: auto; right: 0.5rem; }
 
 .race__lanes { position: relative; display: grid; gap: 6px; padding: var(--top) 0 var(--space-xs); }
 .race__lane { position: relative; height: var(--avatar); }
@@ -808,6 +810,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 }
 .race .state-dropped .avatar { background: var(--color-text-dim); opacity: 0.4; }
 .race .state-bitten .avatar { animation: race-alarm 1.6s ease-in-out infinite; }
+/* the cohort is over: the standings are final, nobody is in danger any more */
+.race__track.is-over .state-bitten .avatar { animation: none; }
 .race__crown {
   position: absolute;
   left: 50%;
@@ -916,6 +920,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .race .student-marker { transition-delay: calc(var(--i, 0) * 60ms); }
 .race.is-waiting .student-marker { left: 0; }
 .race.is-waiting .race__front { left: 0; }
+/* at the start line a tag on the left would hide in the gutter */
+.race.is-waiting .race__front .race__tag { left: 0.5rem; right: auto; }
 .race.is-waiting .race__heat { width: var(--gutter); }
 .race.is-waiting .race__dragon { left: calc(-1 * var(--gutter)); }
 
@@ -935,6 +941,12 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   height: 10px;
   border-radius: 50%;
   border: 2px solid var(--ring);
+}
+.race__over {
+  margin: var(--space-xs) 0 0;
+  padding: 0 var(--space-xs);
+  font-size: 0.8125rem;
+  color: var(--color-text-dim);
 }
 
 /* rotate() > 0 is clockwise: the tail and the wing tip go up, the legs kick back, the paw goes down */
@@ -1112,8 +1124,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .race .student-marker { gap: 0.5rem; }
   .race__name { font-size: 0.8rem; }
   .race__nick { font-size: 0.7rem; }
-  .race__pts { display: none; }
+  /* the points leave the track on a phone, a screen reader still hears them */
+  .race__pts { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
   .race__weeks { font-size: 0.65rem; }
+  /* after the end the dragon stands at 90%: both words do not fit, the finish keeps its flag */
+  .race__track.is-over .race__tag-text { display: none; }
   .text-btn { min-height: 40px; }
   .site-footer a { display: inline-flex; align-items: center; min-height: 40px; }
 }

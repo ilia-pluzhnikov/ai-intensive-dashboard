@@ -28,12 +28,15 @@
   const STORE_KEY = 'hub-key';
   const STORE_LESSON = 'hub-lesson';
 
-  // The race: live data first, the repo copy if the bucket has none
-  const RACE_URLS = ['./live/data.json', './data/cohort-1.json'];
+  // The race: live data only. The repo copy has no checkins and would draw everyone at zero
+  const RACE_URL = './live/data.json';
   const AVATAR_PATH = './assets/avatars/';
   const AVATAR_RE = /^[\w .()-]+\.(?:webp|png|jpe?g)$/i;
   // From this position (%) the name hangs left of the avatar, so it never runs past the finish
   const NAME_FLIP_AT = 55;
+  // From this position (%) the dragon's tag hangs left of its line, clear of the finish tag;
+  // on a phone the two would meet at about 63%
+  const FRONT_NEAR_AT = 60;
   // The run from the start line takes this long; the dragon holds fire until it ends
   const INTRO_MS = 2600;
   const STATE_NOTES = {
@@ -566,10 +569,12 @@
    * The dragon: a cutout rig. Paint order is the layer order in
    * tools/hub/dragon_cut.py. The hunter (js/dragon.js) turns .head-aim and
    * shoots from .eye, so the flame and the eyelid ride on the head.
+   * `position` (%) is how far it has run: a screen reader hears it instead of the tags.
    */
-  function renderDragon() {
+  function renderDragon(position) {
+    const label = Number.isFinite(position) ? `Дракон прошёл ${Math.round(position)} % трека` : 'Дракон';
     return `
-            <div class="dragon-rig" role="img" aria-label="Дракон">
+            <div class="dragon-rig" role="img" aria-label="${label}">
               <div class="part tail"></div>
               <div class="part leg-far"></div>
               <div class="part leg-near"></div>
@@ -588,22 +593,24 @@
   /**
    * The race: lanes of students from the leader down, the dragon's front by
    * the calendar. Class names of the markers and of the rig are the ones the
-   * hunter (js/dragon.js) looks for.
+   * hunter (js/dragon.js) looks for. Once the cohort is over the track is
+   * the final standings: .is-over keeps the hunter and the alarm quiet.
    */
   function renderRace(data, now) {
     const rows = Race.standings(data, now);
     const max = Race.maxPoints(data);
     const dragon = Race.dragonPosition(data, now);
+    const over = Race.isOver(data, now);
     const weeks = (data.weeks || []).map(week => `<span>Неделя ${Number(week.week)}</span>`).join('');
     return `
       <div class="race__weeks" aria-hidden="true">${weeks}</div>
       <div class="race__field">
-        <div class="race__track" style="--dragon: ${dragon.toFixed(2)}%; --weeks: ${Math.max(1, (data.weeks || []).length)}">
+        <div class="race__track${over ? ' is-over' : ''}" style="--dragon: ${dragon.toFixed(2)}%; --weeks: ${Math.max(1, (data.weeks || []).length)}">
           <div class="race__heat"></div>
-          <div class="race__front"><span class="race__tag">дракон</span></div>
-          <div class="race__finish"><span class="race__tag">${icon('flag')}финиш</span></div>
+          <div class="race__front${dragon >= FRONT_NEAR_AT ? ' is-near' : ''}"><span class="race__tag" aria-hidden="true">дракон</span></div>
+          <div class="race__finish"><span class="race__tag" aria-hidden="true">${icon('flag')}<span class="race__tag-text">финиш</span></span></div>
           <ol class="race__lanes">${rows.map((row, index) => renderRunner(row, index, max)).join('')}</ol>
-          <div class="race__dragon">${renderDragon()}
+          <div class="race__dragon">${renderDragon(dragon)}
           </div>
         </div>
       </div>
@@ -611,7 +618,15 @@
         <li class="state-fresh">${STATE_NOTES.fresh}</li>
         <li class="state-stressed">${STATE_NOTES.stressed}</li>
         <li class="state-bitten">${STATE_NOTES.bitten}</li>
-      </ul>`;
+      </ul>${over ? `
+      <p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;${formatDate(data.endDate)}</p>` : ''}`;
+  }
+
+  /** The race belongs to another cohort: both the hub and the data name theirs, and the names differ */
+  function otherCohort(hubCohort, dataCohort) {
+    const ours = String(hubCohort || '').trim();
+    const theirs = String(dataCohort || '').trim();
+    return Boolean(ours && theirs) && ours !== theirs;
   }
 
   /** Useful: cards with a cover when the hub has a picture for them, plain text cards otherwise */
@@ -698,16 +713,23 @@
     return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00`) : new Date();
   }
 
-  async function loadRace() {
-    for (const url of RACE_URLS) {
-      try {
-        const response = await fetch(url, { cache: 'no-cache' });
-        if (!response.ok) continue;
-        const data = await response.json();
-        if (Array.isArray(data.students) && Array.isArray(data.weeks)) return data;
-      } catch (error) {
-        console.error('Race data failed to load:', error);
-      }
+  // One request per page: the race and anything else drawn from the same data share it
+  let racePromise = null;
+
+  /** The live race data, or null when it did not come; every caller gets the same promise */
+  function loadRace() {
+    if (!racePromise) racePromise = fetchRace();
+    return racePromise;
+  }
+
+  async function fetchRace() {
+    try {
+      const response = await fetch(RACE_URL, { cache: 'no-cache' });
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (data && Array.isArray(data.students) && Array.isArray(data.weeks)) return data;
+    } catch (error) {
+      console.error('Race data failed to load:', error);
     }
     return null;
   }
@@ -715,19 +737,26 @@
   /**
    * Everyone waits at the start line until the race scrolls into view, then
    * runs to today's positions — the dragon at a faster beat; after that it
-   * may shoot. Less motion asked for — positions are final at once, the
-   * dragon stands still and holds fire.
+   * may shoot, unless the cohort is over. Less motion asked for — positions
+   * are final at once, the dragon stands still and holds fire. `cohort` is
+   * the hub's own: an old hub must not show the race of the next cohort.
    */
-  async function mountRace(race, params) {
+  async function mountRace(race, params, cohort) {
     const data = await loadRace();
     race.removeAttribute('aria-busy');
     if (!data) {
       race.innerHTML = '<p class="race__note">Трек сейчас не загрузился — попробуй обновить страницу</p>';
       return;
     }
+    if (otherCohort(cohort, data.cohort)) {
+      race.innerHTML = '<p class="race__note">Гонка этого потока завершена</p>';
+      return;
+    }
+    const now = raceNow(params);
+    const over = Race.isOver(data, now);
     const moving = 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     race.classList.toggle('is-waiting', moving);
-    race.innerHTML = renderRace(data, raceNow(params));
+    race.innerHTML = renderRace(data, now);
     if (!moving) return;
 
     const observer = new IntersectionObserver(entries => {
@@ -736,7 +765,7 @@
       race.classList.replace('is-waiting', 'is-running');
       setTimeout(() => {
         race.classList.remove('is-running');
-        if (!root.DragonRig) return;
+        if (over || !root.DragonRig) return;
         root.hunter = root.DragonRig.createHunter(race.querySelector('.race__track'));
         root.hunter.start();
       }, INTRO_MS);
@@ -820,7 +849,7 @@
     if (selected) writeStored(STORE_LESSON, String(selected));
     if (linked && Number(linked) === selected) section.scrollIntoView();
 
-    mountRace(main.querySelector('#race'), params);
+    mountRace(main.querySelector('#race'), params, hub.cohort);
 
     const links = hub.links || {};
     if (URL_RE.test(links.library || '')) document.getElementById('library-link').href = links.library;
@@ -981,7 +1010,7 @@
   const api = {
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
-    renderUseful, keyFromLink, findHub, renderGate, renderTrouble,
+    renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

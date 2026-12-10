@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   DRAGON_MAX, BONUS_POINTS,
-  allTasks, studentPoints, maxPoints, dragonPosition, studentPosition, studentState, standings,
+  allTasks, studentPoints, maxPoints, dragonPosition, studentPosition, studentState, standings, isOver,
 } = require('../js/race.js');
 
 // 40 points that count, 5 optional on top; with the head start the maximum is 50
@@ -57,6 +57,14 @@ test('dragonPosition: it only moves forward', () => {
   const days = ['2026-12-05', '2026-12-10', '2026-12-15', '2026-12-20', '2026-12-25'];
   const positions = days.map(day => dragonPosition(data, at(day)));
   assert.deepEqual(positions, positions.slice().sort((a, b) => a - b));
+});
+
+test('isOver: the cohort is over once the last day has passed, not before', () => {
+  assert.equal(isOver(data, at('2026-12-10')), false);
+  assert.equal(isOver(data, new Date('2026-12-25T23:59:30')), false);
+  assert.equal(isOver(data, new Date('2026-12-26T00:00:00')), true);
+  assert.equal(isOver(data, at('2027-01-10')), true);
+  assert.equal(isOver({ ...data, endDate: undefined }, at('2027-01-10')), false);
 });
 
 test('studentState: fresh while the dragon is far, then stressed, then bitten', () => {

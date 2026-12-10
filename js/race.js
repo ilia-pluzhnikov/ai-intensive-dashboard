@@ -53,6 +53,11 @@
     return Math.max(0, Math.pow(elapsed, DRAGON_EXPONENT) * DRAGON_MAX - 10);
   }
 
+  /** The cohort is over once its last day has passed: the track then shows the final standings */
+  function isOver(data, now) {
+    return now > new Date(`${data.endDate}T23:59:59.999`);
+  }
+
   /** Where a student is on the track, 0..100 (%); bonus tasks never carry past the finish */
   function studentPosition(data, studentId) {
     return Math.min(100, (studentPoints(data, studentId) / maxPoints(data)) * 100);
@@ -90,7 +95,7 @@
 
   const api = {
     DRAGON_MAX, BONUS_POINTS,
-    allTasks, studentPoints, maxPoints, dragonPosition, studentPosition, studentState, standings,
+    allTasks, studentPoints, maxPoints, dragonPosition, studentPosition, studentState, standings, isOver,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Race = api;
