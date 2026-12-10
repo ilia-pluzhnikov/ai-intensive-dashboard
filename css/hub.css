@@ -778,6 +778,10 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   border-radius: 50%;
   background: var(--color-border-hover);
 }
+/* the chosen student's marks: a tick when marked, an empty circle when not yet */
+.task__mark .ico { font-size: 1.1rem; }
+.task__mark.is-done { color: var(--chart-green); }
+.task__mark.is-todo { color: var(--color-text-dim); }
 .task__title { min-width: 0; overflow-wrap: anywhere; }
 .task__meta { display: inline-flex; align-items: baseline; gap: var(--space-xs); white-space: nowrap; }
 .task__pts {
@@ -944,6 +948,48 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   font-feature-settings: 'tnum' 1, 'zero' 1;
 }
 
+/* the student's own lane: a soft peach band across the field, a small "ты" by the name */
+.race__lane.is-me::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: calc(-1 * var(--gutter));
+  right: calc(-1 * var(--gutter));
+  background: rgba(255, 185, 135, 0.08);
+  border-block: 1px solid rgba(255, 185, 135, 0.18);
+  pointer-events: none;
+}
+.race__you {
+  padding: 0.2rem 0.4rem;
+  border: 1px solid rgba(255, 185, 135, 0.35);
+  border-radius: var(--radius-xl);
+  background: rgba(255, 119, 21, 0.14);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--color-peach);
+}
+
+/* choosing oneself: every running avatar is a button, ringed by a dashed peach line */
+.race__pick {
+  position: absolute;
+  inset: -6px;
+  z-index: 1;
+  padding: 0;
+  border: 1px dashed var(--color-peach);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.race__pick:hover,
+.race__pick:focus-visible { border-style: solid; box-shadow: 0 0 12px rgba(255, 119, 21, 0.6); }
+/* the prompt above the track takes no room until there is something to say */
+.race__hint { margin: 0; font-size: 0.875rem; line-height: 1.45; color: var(--color-peach); }
+.race__hint:not(:empty) { margin-bottom: var(--space-sm); }
+
 /* the dragon: its flame touches the front line; early in the cohort it waits at the start */
 .race__dragon {
   position: relative;
@@ -1058,6 +1104,68 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   margin: var(--space-xs) 0 0;
   padding: 0 var(--space-xs);
   font-size: 0.8125rem;
+  color: var(--color-text-dim);
+}
+/* under the legend: "Отметить себя на треке", then "Это не я" */
+.race__me { margin: var(--space-xs) 0 0; padding: 0 var(--space-xs); }
+.race__me .text-btn { background: none; border: 0; cursor: pointer; }
+.race__me .text-btn[aria-pressed="true"] { color: var(--color-peach); text-decoration-color: currentColor; }
+
+/* the chosen student's card under the race: points and the chase on the left, what has no mark yet on the right */
+.me-card {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  grid-template-areas: "score todo" "note note";
+  gap: var(--space-md) var(--space-xl);
+  margin-top: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.me-card__score { grid-area: score; min-width: 0; }
+.me-card__score .eyebrow { margin-bottom: var(--space-xs); overflow-wrap: anywhere; }
+.me-card__points {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  margin-bottom: var(--space-xs);
+}
+/* the line on the chase wears the ring of the student's state, as the legend does */
+.me-card__state {
+  --ring: rgba(255, 255, 255, 0.3);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  line-height: 1.45;
+  color: var(--color-text-dim);
+}
+.me-card__state::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: calc(0.725em - 5px);
+  border-radius: 50%;
+  border: 2px solid var(--ring);
+}
+.me-card__state.state-stressed { --ring: var(--chart-peach); }
+.me-card__state.state-bitten { --ring: var(--chart-red); }
+.me-card__state.state-victory { --ring: var(--chart-green); }
+.me-card__todo { grid-area: todo; min-width: 0; }
+.me-card__title { font-size: 1.05rem; line-height: 1.3; margin: 0 0 var(--space-xs); }
+.me-card__group + .me-card__group { margin-top: var(--space-sm); }
+.me-card__group .tasks__list { margin-top: 0.25rem; }
+.me-card__done { margin: 0; color: var(--color-text-dim); }
+.me-card__note {
+  grid-area: note;
+  margin: 0;
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-border);
+  font-size: 0.8125rem;
+  line-height: 1.45;
   color: var(--color-text-dim);
 }
 
@@ -1247,6 +1355,16 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   /* the points leave the track on a phone, a screen reader still hears them */
   .race__pts { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
   .race__weeks { font-size: 0.65rem; }
+  .race__you { padding: 0.15rem 0.3rem; font-size: 0.65rem; }
+  /* a ring that stays inside the gutter, a target a finger can hit */
+  .race__pick { inset: -5px; }
+  .me-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "score" "todo" "note";
+    gap: var(--space-sm);
+    padding: var(--space-sm);
+  }
+  .me-card__points { font-size: 1.3rem; }
   /* after the end the dragon stands at 90%: both words do not fit, the finish keeps its flag */
   .race__track.is-over .race__tag-text { display: none; }
   .text-btn { min-height: 40px; }

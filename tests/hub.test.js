@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   lessonTasks, renderTasks,
+  missingTasks, pointsOutOf, meMemory, findMe, renderPick, renderMeCard,
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
@@ -812,6 +813,212 @@ test('renderTasks: nothing from the race data can inject markup', () => {
   const html = renderTasks([{ id: '"><img src=x onerror=alert(1)>', title: '<b>Задание</b>', points: '<i>5</i>', optional: false }]);
   assert.ok(!html.includes('<img') && !html.includes('<b>') && !html.includes('<i>'));
   assert.ok(html.includes('&lt;b&gt;Задание&lt;/b&gt;'));
+});
+
+test('renderTasks: with the student\'s marks every row says marked or not, in a sign and in words', () => {
+  const html = renderTasks(lessonTasks(scored, 1).concat(lessonTasks(scored, 2)), new Set(['idea', 'md']));
+  assert.ok(!html.includes('<span class="task__mark" aria-hidden="true"></span>'));
+  assert.equal((html.match(/<span class="task__mark is-done">/g) || []).length, 2);
+  assert.equal((html.match(/<span class="task__mark is-todo">/g) || []).length, 2);
+  assert.ok(/data-task="idea">\s*<span class="task__mark is-done"><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg><span class="sr-only">Отмечено: <\/span><\/span>/.test(html));
+  assert.ok(/data-task="acc">\s*<span class="task__mark is-todo"><svg[\s\S]*?<\/svg><span class="sr-only">Ещё не отмечено: <\/span><\/span>/.test(html));
+  // the sign differs, not only its colour
+  const sign = cls => /<span class="task__mark (?:is-done|is-todo)"><svg[^>]*>([\s\S]*?)<\/svg>/.exec(html.slice(html.indexOf(cls)))[1];
+  assert.notEqual(sign('is-done'), sign('is-todo'));
+});
+
+test('renderTasks: the tally above the list counts the required tasks only', () => {
+  const html = renderTasks(lessonTasks(scored, 1).concat(lessonTasks(scored, 2)), ['idea', 'md']);
+  assert.ok(/<div class="block__head">\s*<h4 class="block__title">В зачёт гонки<\/h4>\s*<span class="pill">Отмечено 1 из 3<\/span>\s*<\/div>/.test(html));
+  assert.ok(html.indexOf('Отмечено 1 из 3') < html.indexOf('class="tasks__list"'));
+  assert.ok(renderTasks(lessonTasks(scored, 1), []).includes('<span class="pill">Отмечено 0 из 3</span>'));
+});
+
+test('renderTasks: only bonus tasks — marks, but no tally; no marks given — the block as before', () => {
+  const bonus = renderTasks(lessonTasks(scored, 2), []);
+  assert.ok(bonus.includes('task__mark is-todo'));
+  assert.ok(!bonus.includes('class="pill"') && !bonus.includes('block__head'));
+  for (const none of [undefined, null]) {
+    const html = renderTasks(lessonTasks(scored, 1), none);
+    assert.equal(html, renderTasks(lessonTasks(scored, 1)));
+    assert.ok(!html.includes('block__head') && !html.includes('is-done') && !html.includes('is-todo'));
+  }
+});
+
+// A cohort as the hub sees it: the race data and the lessons with the days of their calls
+const own = {
+  students: [
+    { id: 'ann', name: 'Аня · ann_nick', avatar: 'Avatar Female 1.webp' },
+    { id: 'bob', name: 'Боб' },
+    { id: 'gone', name: 'Гена', dropped: true },
+  ],
+  weeks: [
+    { week: 1, sections: [
+      { type: 'call', id: 'call-1', tasks: [{ id: 'call-1-present', title: 'Присутствие', points: 1 }] },
+      { type: 'homework', after: 'call-1', tasks: [
+        { id: 'acc', title: 'Аккаунт создан', points: 1 },
+        { id: 'idea', title: '★ Идея', points: 2 },
+        { id: 'plus', title: 'Бонусное', points: 2, optional: true },
+      ] },
+      { type: 'homework', after: 'call-2', tasks: [{ id: 'md', title: 'Файл инструкций', points: 2 }] },
+    ] },
+    { week: 2, sections: [
+      { type: 'homework', after: 'call-3', tasks: [{ id: 'git', title: 'Репозиторий', points: 1 }] },
+      { type: 'homework', title: 'Без созвона', tasks: [{ id: 'free', title: 'Лимиты', points: 4 }] },
+      { type: 'homework', after: 'call-4', tasks: [{ id: 'hook', title: 'Хук', points: 2 }] },
+    ] },
+  ],
+  checkins: { ann: ['acc', 'md'], bob: ['acc', 'idea', 'md', 'git'] },
+};
+const called = [
+  { n: 3, date: '2026-12-08' },
+  { n: 1, date: '2026-12-01' },
+  { n: 2, date: '2026-12-04' },
+  { n: 4, date: '2026-12-11' },
+];
+
+test('missingTasks: required tasks without a mark, by lesson, for the lessons whose day has come', () => {
+  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-10'), [
+    { n: 1, tasks: [{ id: 'idea', title: '★ Идея', points: 2, optional: false }] },
+    { n: 3, tasks: [{ id: 'git', title: 'Репозиторий', points: 1, optional: false }] },
+  ]);
+});
+
+test('missingTasks: the day of the call counts, the day before it does not', () => {
+  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-07').map(group => group.n), [1]);
+  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-08').map(group => group.n), [1, 3]);
+  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-11').map(group => group.n), [1, 3, 4]);
+});
+
+test('missingTasks: bonus tasks, the call itself and tasks after no call are never asked for', () => {
+  const ids = missingTasks(own, 'nobody', called, '2026-12-31').flatMap(group => group.tasks.map(task => task.id));
+  assert.deepEqual(ids, ['acc', 'idea', 'md', 'git', 'hook']);
+});
+
+test('missingTasks: everything marked — nothing left; odd input — nothing, never a throw', () => {
+  assert.deepEqual(missingTasks(own, 'bob', called, '2026-12-10'), []);
+  assert.deepEqual(missingTasks(null, 'ann', called, '2026-12-10'), []);
+  assert.deepEqual(missingTasks(own, 'ann', null, '2026-12-10'), []);
+  assert.deepEqual(missingTasks(own, 'ann', called, undefined), []);
+  assert.deepEqual(missingTasks({ ...own, checkins: { ann: 'acc' } }, 'ann', [{ n: 1, date: '2026-12-01' }], '2026-12-10')
+    .flatMap(group => group.tasks.map(task => task.id)), ['acc', 'idea']);
+  assert.deepEqual(missingTasks(own, 'ann', [{ n: 3, date: 'скоро' }, { n: 1 }, null], '2026-12-31'), []);
+});
+
+test('pointsOutOf: the word agrees with the maximum — из 61 очка, из 50 очков', () => {
+  assert.equal(pointsOutOf(19, 61), '19 из 61 очка');
+  assert.equal(pointsOutOf(10, 50), '10 из 50 очков');
+  assert.equal(pointsOutOf(0, 1), '0 из 1 очка');
+  assert.equal(pointsOutOf(3, 4), '3 из 4 очков');
+  assert.equal(pointsOutOf(5, 11), '5 из 11 очков');
+  assert.equal(pointsOutOf(5, 21), '5 из 21 очка');
+  assert.equal(pointsOutOf(5, 111), '5 из 111 очков');
+  assert.equal(pointsOutOf(5, 121), '5 из 121 очка');
+  assert.equal(pointsOutOf('<b>', 62), '0 из 62 очков');
+});
+
+test('meMemory: each hub keeps its own choice under hub-me:<key>, and forgets it', () => {
+  const store = new Map();
+  const storage = {
+    getItem: name => (store.has(name) ? store.get(name) : null),
+    setItem: (name, value) => (value ? store.set(name, value) : store.delete(name)),
+  };
+  const ours = meMemory(storage, KEY);
+  const theirs = meMemory(storage, OTHER);
+  assert.equal(ours.get(), null);
+  ours.set('ann');
+  theirs.set('bob');
+  assert.equal(store.get(`hub-me:${KEY}`), 'ann');
+  assert.equal(ours.get(), 'ann');
+  assert.equal(theirs.get(), 'bob');
+  ours.set(null);
+  assert.equal(ours.get(), null);
+  assert.ok(!store.has(`hub-me:${KEY}`));
+  assert.equal(theirs.get(), 'bob');
+});
+
+test('findMe: a running student by id; a dropped, unknown or empty one is nobody', () => {
+  assert.equal(findMe(own, 'ann').name, 'Аня · ann_nick');
+  assert.equal(findMe(own, 'gone'), null);
+  assert.equal(findMe(own, 'nobody'), null);
+  assert.equal(findMe(own, null), null);
+  assert.equal(findMe(own, ''), null);
+  assert.equal(findMe(null, 'ann'), null);
+});
+
+test('renderPick: the avatar as a button named after the student, nothing from the data as markup', () => {
+  assert.equal(renderPick(own.students[0]),
+    '<button class="race__pick" type="button" data-pick="ann" aria-label="Аня, ann_nick"></button>');
+  assert.ok(renderPick(own.students[1]).includes('aria-label="Боб"'));
+  const odd = renderPick({ id: '"><img src=x>', name: '<b>Дан</b>' });
+  assert.ok(!odd.includes('<img') && !odd.includes('<b>'));
+});
+
+test('renderRace: every lane names its student for the choice of oneself, the look stays', () => {
+  const html = renderRace(race, new Date('2026-12-20T12:00:00'));
+  assert.ok(html.includes('<li class="race__lane" data-student="ann">'));
+  assert.ok(html.includes('<li class="race__lane" data-student="dan">'));
+  assert.ok(renderRunner({ student: { id: '"><x', name: 'Аня' }, points: 10, position: 10, state: 'fresh', leader: false }, 0, 50)
+    .includes('data-student="&quot;&gt;&lt;x"'));
+});
+
+const card = (over = {}) => renderMeCard({
+  student: own.students[0], points: 19, max: 61, state: 'fresh', over: false,
+  missing: missingTasks(own, 'ann', called, '2026-12-10'), ...over,
+});
+
+test('renderMeCard: the points, worded by the number, and who the card is for', () => {
+  const html = card();
+  assert.ok(html.includes('19 из 61 очка'));
+  assert.ok(html.includes('Аня · ann_nick'));
+});
+
+test('renderMeCard: a line for each state of the chase', () => {
+  assert.ok(card({ state: 'fresh' }).includes('Ты впереди дракона'));
+  assert.ok(card({ state: 'stressed' }).includes('Дракон близко — пара заданий вернёт отрыв'));
+  assert.ok(card({ state: 'bitten' }).includes('Дракон догнал. Его можно обогнать: начни с заданий ниже'));
+  assert.ok(card({ state: 'victory' }).includes('Ты на финише'));
+  assert.ok(/class="me-card__state state-bitten"/.test(card({ state: 'bitten' })));
+});
+
+test('renderMeCard: once the cohort is over there is no word about the dragon, the finish stays', () => {
+  for (const state of ['fresh', 'stressed', 'bitten']) {
+    const html = card({ state, over: true });
+    assert.ok(!/дракон/i.test(html), state);
+    assert.ok(!html.includes('me-card__state'), state);
+  }
+  assert.ok(card({ state: 'victory', over: true }).includes('Ты на финише'));
+});
+
+test('renderMeCard: what is not marked yet, by lesson; the lesson is a link to its tab', () => {
+  const html = card();
+  assert.ok(html.includes('Ещё не отмечено'));
+  assert.ok(html.includes('<a class="text-btn" href="#lesson-1" data-goto="1">Урок 1</a>'));
+  assert.ok(html.includes('<a class="text-btn" href="#lesson-3" data-goto="3">Урок 3</a>'));
+  assert.ok(!html.includes('Урок 2'));
+  assert.ok(html.indexOf('Урок 1') < html.indexOf('★ Идея') && html.indexOf('★ Идея') < html.indexOf('Урок 3'));
+  assert.ok(/★ Идея<\/span>[\s\S]*?<span class="task__pts">\+2<\/span>/.test(html));
+  assert.ok(!html.includes('Все задания прошедших уроков отмечены'));
+});
+
+test('renderMeCard: nothing left — says so; the quiet line about the marks is always there', () => {
+  const html = card({ missing: [] });
+  assert.ok(html.includes('Все задания прошедших уроков отмечены'));
+  assert.ok(!html.includes('data-goto'));
+  for (const one of [html, card()]) {
+    assert.ok(one.includes('Галочки ставит Илья после проверки сдачи — если сдал недавно, они появятся позже'));
+  }
+});
+
+test('renderMeCard: nothing from the data can inject markup', () => {
+  const html = card({
+    student: { id: 'x', name: '<b>Аня</b>' },
+    points: '<i>1</i>',
+    max: '<i>2</i>',
+    state: '<script>',
+    missing: [{ n: '<b>1</b>', tasks: [{ id: 'x', title: '<img src=x onerror=alert(1)>', points: '<u>2</u>' }] }],
+  });
+  assert.ok(!/<(?:b|i|u|img|script)\b/.test(html));
 });
 
 test('renderDragon: every part of the rig has its layer file and its rule in the generated css', () => {

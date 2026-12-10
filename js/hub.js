@@ -19,6 +19,10 @@
  * is a cutout rig (layers and pivots: tools/hub/dragon_cut.py, motion:
  * css/hub.css); its shots come from the hunter in js/dragon.js.
  *
+ * A student may mark themselves on the track. The choice stays on the device,
+ * per hub, and never leaves the browser; it lights their lane, opens a card of
+ * the tasks with no mark yet and puts marks on the lesson's tasks.
+ *
  * Pure helpers are covered by tests/hub.test.js; the browser gets window.Hub.
  */
 (function (root) {
@@ -30,6 +34,8 @@
   // Per hub: these and ":<key>" name the tab a student was on and the newest lesson they saw
   const STORE_LESSON = 'hub-lesson';
   const STORE_LATEST = 'hub-latest';
+  // Per hub too: the id of the student who chose themselves on the track, on this device only
+  const STORE_ME = 'hub-me';
 
   // The race: live data only. The repo copy has no checkins and would draw everyone at zero
   const RACE_URL = './live/data.json';
@@ -71,6 +77,9 @@
     crown: '<path d="M4 19h16M5 15L3.5 7l5 3.5L12 5l3.5 5.5 5-3.5L19 15z"/>',
     flag: '<path d="M6 21V4M6 4h11l-2.5 4 2.5 4H6"/>',
     chevron: '<path d="M6 9l6 6 6-6"/>',
+    // a task of the chosen student: marked — a tick in a circle, not yet — an empty circle
+    done: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.2 9.5"/>',
+    todo: '<circle cx="12" cy="12" r="8"/>',
   };
 
   // Material type → icon of its tile; "clip" is an inline player, not a tile
@@ -201,6 +210,15 @@
         storage.setItem(tabName, String(Number(n)));
         if (!(Number(storage.getItem(seenName)) >= Number(n))) storage.setItem(seenName, String(Number(n)));
       },
+    };
+  }
+
+  /** Who looks at this hub on this device: the id of the student they chose; null forgets it */
+  function meMemory(storage, key) {
+    const name = `${STORE_ME}:${key}`;
+    return {
+      get: () => storage.getItem(name) || null,
+      set: id => storage.setItem(name, id ? String(id) : null),
     };
   }
 
@@ -738,7 +756,7 @@
           <span class="sr-only">, ${STATE_NOTES[state]}</span>
         </span>`;
     return `
-      <li class="race__lane">
+      <li class="race__lane" data-student="${esc(student.id || '')}">
         <div class="student-marker state-${state}${leader ? ' is-leader' : ''}${position >= NAME_FLIP_AT ? ' is-flipped' : ''}"
              data-state="${state}" data-progress="${position.toFixed(2)}" style="--pos: ${position.toFixed(2)}%; --i: ${index}">
           <span class="race__face">
@@ -839,25 +857,122 @@
     return tasks;
   }
 
+  /** The chosen student's mark on a task: a sign for the eye, words for a screen reader */
+  function renderMark(done) {
+    return done
+      ? `<span class="task__mark is-done">${icon('done')}<span class="sr-only">Отмечено: </span></span>`
+      : `<span class="task__mark is-todo">${icon('todo')}<span class="sr-only">Ещё не отмечено: </span></span>`;
+  }
+
   /**
    * The lesson's tasks under its homework: what the teacher checks off. Each row
-   * carries the task's id and keeps a spot on the left for a mark of the student's own
+   * carries the task's id and keeps a spot on the left for a mark of the student's own.
+   * `checked` — the ids the chosen student has marks for: then every row says
+   * marked or not yet, and the head tallies the required tasks. Without it, no marks
    */
-  function renderTasks(tasks) {
+  function renderTasks(tasks, checked) {
     if (!tasks.length) return '';
+    const marks = checked ? new Set(Array.from(checked, String)) : null;
     const rows = tasks.map(task => `
           <li class="task" data-task="${esc(task.id)}">
-            <span class="task__mark" aria-hidden="true"></span>
+            ${marks ? renderMark(marks.has(String(task.id))) : '<span class="task__mark" aria-hidden="true"></span>'}
             <span class="task__title">${esc(task.title)}</span>
             <span class="task__meta">${task.optional ? '<span class="kind-label">бонус</span>' : ''}<span class="task__pts">+${Number(task.points) || 0}</span></span>
           </li>`).join('');
+    // Bonus tasks stay out of the tally, as they stay out of the race's maximum
+    const required = tasks.filter(task => !task.optional);
+    const title = '<h4 class="block__title">В зачёт гонки</h4>';
+    const head = marks && required.length ? `<div class="block__head">
+          ${title}
+          <span class="pill">Отмечено ${required.filter(task => marks.has(String(task.id))).length} из ${required.length}</span>
+        </div>` : title;
     return `
       <section class="block tasks">
-        <h4 class="block__title">В зачёт гонки</h4>
+        ${head}
         <ul class="tasks__list">${rows}
         </ul>
         <p class="tasks__note">Отмечает Илья после проверки сдачи</p>
       </section>`;
+  }
+
+  /**
+   * What a student has no mark for yet, by lesson: the required tasks of every
+   * lesson whose call day (its date in hub.json) is today or earlier, Moscow time.
+   * Bonus tasks, the calls themselves and tasks after no call are never asked for;
+   * a lesson with nothing left is left out
+   */
+  function missingTasks(data, studentId, lessons, today) {
+    const checkins = data && data.checkins && data.checkins[studentId];
+    const done = new Set((Array.isArray(checkins) ? checkins : []).map(String));
+    return (Array.isArray(lessons) ? lessons : [])
+      .filter(lesson => lesson && ISO_RE.test(lesson.date || '') && typeof today === 'string' && lesson.date <= today)
+      .map(lesson => Number(lesson.n))
+      .sort((a, b) => a - b)
+      .map(n => ({ n, tasks: lessonTasks(data, n).filter(task => !task.optional && !done.has(task.id)) }))
+      .filter(group => group.tasks.length);
+  }
+
+  /** "19 из 61 очка": after "из" the word agrees with the maximum — из 61 очка, из 50 очков */
+  function pointsOutOf(points, max) {
+    const total = Number(max) || 0;
+    const word = total % 10 === 1 && total % 100 !== 11 ? 'очка' : 'очков';
+    return `${Number(points) || 0} из ${total} ${word}`;
+  }
+
+  /** The student an id names, while they are in the race: a dropped one cannot be chosen */
+  function findMe(data, id) {
+    if (id === null || id === undefined || id === '') return null;
+    const student = ((data && data.students) || []).find(s => s && String(s.id) === String(id));
+    return student && !student.dropped ? student : null;
+  }
+
+  /** While a student picks themselves, an avatar is a button; a screen reader hears the name */
+  function renderPick(student) {
+    const name = String(student.name || '').split(' · ').map(part => part.trim()).filter(Boolean).join(', ');
+    return `<button class="race__pick" type="button" data-pick="${esc(student.id)}" aria-label="${esc(name)}"></button>`;
+  }
+
+  const ME_NOTES = {
+    fresh: 'Ты впереди дракона',
+    stressed: 'Дракон близко — пара заданий вернёт отрыв',
+    bitten: 'Дракон догнал. Его можно обогнать: начни с заданий ниже',
+    victory: 'Ты на финише',
+  };
+
+  /**
+   * The chosen student's card under the race: points, a line on the chase, the
+   * tasks of past lessons with no mark yet (missingTasks). Once the cohort is
+   * over the dragon is not mentioned; the finish still is
+   */
+  function renderMeCard({ student, points, max, state, over, missing }) {
+    const known = Object.prototype.hasOwnProperty.call(ME_NOTES, state);
+    const note = known && (!over || state === 'victory') ? ME_NOTES[state] : '';
+    const groups = (missing || []).map(group => {
+      const n = Number(group.n);
+      const rows = group.tasks.map(task => `
+              <li class="task">
+                <span class="task__mark is-todo" aria-hidden="true">${icon('todo')}</span>
+                <span class="task__title">${esc(task.title)}</span>
+                <span class="task__meta"><span class="task__pts">+${Number(task.points) || 0}</span></span>
+              </li>`).join('');
+      return `
+          <div class="me-card__group">
+            <a class="text-btn" href="#lesson-${n}" data-goto="${n}">Урок ${n}</a>
+            <ul class="tasks__list">${rows}
+            </ul>
+          </div>`;
+    }).join('');
+    return `
+        <div class="me-card__score">
+          <p class="eyebrow">${esc(student.name || '')}</p>
+          <p class="me-card__points">${pointsOutOf(points, max)}</p>
+          ${note ? `<p class="me-card__state state-${state}">${note}</p>` : ''}
+        </div>
+        <div class="me-card__todo">
+          <h3 class="me-card__title">Ещё не отмечено</h3>
+          ${groups || '<p class="me-card__done">Все задания прошедших уроков отмечены</p>'}
+        </div>
+        <p class="me-card__note">Галочки ставит Илья после проверки сдачи — если сдал недавно, они появятся позже</p>`;
   }
 
   /** Useful: cards with a cover when the hub has a picture for them, plain text cards otherwise */
@@ -1024,6 +1139,17 @@
     const selected = pickLesson(lessons, { linked, remembered: memory.tab(), seen: memory.seen() });
     let current = selected;
 
+    // Who is looking, once they chose themselves on the track: kept per hub on this
+    // device; without storage the choice lives until the page reloads
+    const meStore = meMemory({ getItem: readStored, setItem: writeStored }, key);
+    let me = meStore.get();
+    // The chosen student's marks, or null while nobody is chosen: the tasks then carry none
+    const marksOf = data => {
+      if (!findMe(data, me)) return null;
+      const list = data.checkins && data.checkins[me];
+      return Array.isArray(list) ? list : [];
+    };
+
     main.innerHTML = renderHero(hub, next, when)
       + renderLessons(hub, lessons, selected, base, now.date)
       + renderProgress()
@@ -1053,7 +1179,7 @@
       const turn = ++tasksTurn;
       loadRace().then(data => {
         if (turn !== tasksTurn || !data || otherCohort(hub.cohort, data.cohort)) return;
-        panel.insertAdjacentHTML('beforeend', renderTasks(lessonTasks(data, n)));
+        panel.insertAdjacentHTML('beforeend', renderTasks(lessonTasks(data, n), marksOf(data)));
       });
     };
 
@@ -1119,6 +1245,122 @@
       }
     });
 
+    // A lesson asked for from the student's card: its tab opens, takes the focus and comes into
+    // view; a locked one says when it opens. The same hash in the address would fire nothing
+    const openLesson = n => {
+      if (select(n)) {
+        pointAt(n);
+        const tab = tabs.find(t => Number(t.dataset.lesson) === Number(n));
+        if (tab) tab.focus({ preventScroll: true });
+      } else explain(n);
+      section.scrollIntoView();
+    };
+
+    /**
+     * The choice of oneself, once the track is drawn. The button under the legend
+     * turns the avatars into buttons; the chosen lane gets a band and "ты", the card
+     * under the race lists what has no mark yet, the lesson's tasks get marks.
+     * Nothing leaves the browser: the race data is public anyway
+     */
+    const mountMe = data => {
+      const race = main.querySelector('#race');
+      if (!race.querySelector('.race__track')) return;
+      const day = raceNow(params);
+      race.insertAdjacentHTML('afterbegin', '<p class="race__hint" role="status"></p>');
+      race.insertAdjacentHTML('beforeend', '<p class="race__me"><button class="text-btn" type="button"></button></p>');
+      race.insertAdjacentHTML('afterend', '<section class="me-card" aria-label="Твой прогресс" hidden></section>');
+      const status = race.querySelector('.race__hint');
+      const toggle = race.querySelector('.race__me button');
+      const card = race.nextElementSibling;
+      let picking = false;
+
+      const paint = () => {
+        const student = findMe(data, me);
+        race.querySelectorAll('.race__lane').forEach(lane => {
+          const mine = Boolean(student) && lane.dataset.student === String(student.id);
+          const tag = lane.querySelector('.race__you');
+          const name = lane.querySelector('.race__name');
+          lane.classList.toggle('is-me', mine);
+          if (mine && !tag && name) name.insertAdjacentHTML('afterend', '<span class="race__you">ты</span>');
+          if (!mine && tag) tag.remove();
+        });
+        toggle.textContent = student ? 'Это не я' : 'Отметить себя на треке';
+        if (student) toggle.removeAttribute('aria-pressed');
+        else toggle.setAttribute('aria-pressed', String(picking));
+        card.hidden = !student;
+        card.innerHTML = student ? renderMeCard({
+          student,
+          points: Race.studentPoints(data, student.id),
+          max: Race.maxPoints(data),
+          state: Race.studentState(data, student.id, day),
+          over: Race.isOver(data, day),
+          missing: missingTasks(data, student.id, lessons, now.date),
+        }) : '';
+        const block = panel.querySelector('.tasks');
+        if (block) block.outerHTML = renderTasks(lessonTasks(data, current), marksOf(data));
+      };
+
+      const stopPicking = () => {
+        picking = false;
+        race.classList.remove('is-picking');
+        race.querySelectorAll('.race__pick').forEach(button => button.remove());
+        status.textContent = '';
+      };
+
+      // From the keyboard the first avatar takes the focus; a click leaves the page where it is
+      const startPicking = keyboard => {
+        picking = true;
+        race.classList.add('is-picking');
+        race.querySelectorAll('.race__lane').forEach(lane => {
+          const student = findMe(data, lane.dataset.student);
+          const face = lane.querySelector('.race__face');
+          if (student && face) face.insertAdjacentHTML('beforeend', renderPick(student));
+        });
+        status.textContent = 'Нажми на свой аватар';
+        const first = race.querySelector('.race__pick');
+        if (keyboard && first) first.focus();
+      };
+
+      const setMe = id => {
+        me = id;
+        meStore.set(id);
+      };
+
+      // A keyboard press of a button is a click with no count (detail 0)
+      race.addEventListener('click', event => {
+        const pick = event.target.closest('.race__pick');
+        if (pick) {
+          setMe(pick.dataset.pick);
+          stopPicking();
+          paint();
+          toggle.focus({ preventScroll: event.detail > 0 });
+          return;
+        }
+        if (!event.target.closest('.race__me button')) return;
+        if (findMe(data, me)) setMe(null);
+        else if (picking) stopPicking();
+        else startPicking(event.detail === 0);
+        paint();
+      });
+
+      document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !picking) return;
+        const inside = race.contains(document.activeElement);
+        stopPicking();
+        paint();
+        if (inside) toggle.focus();
+      });
+
+      card.addEventListener('click', event => {
+        const link = event.target.closest('[data-goto]');
+        if (!link) return;
+        event.preventDefault();
+        openLesson(link.dataset.goto);
+      });
+
+      paint();
+    };
+
     if (selected) memory.remember(selected);
     if (selected) showTasks(selected);
     if (linked && Number(linked) === selected) section.scrollIntoView();
@@ -1127,7 +1369,9 @@
       pointAt(selected);
     }
 
-    mountRace(main.querySelector('#race'), params, hub.cohort);
+    mountRace(main.querySelector('#race'), params, hub.cohort)
+      .then(loadRace)
+      .then(data => { if (data) mountMe(data); });
 
     const links = hub.links || {};
     if (URL_RE.test(links.library || '')) document.getElementById('library-link').href = links.library;
@@ -1287,6 +1531,7 @@
 
   const api = {
     lessonTasks, renderTasks,
+    missingTasks, pointsOutOf, meMemory, findMe, renderPick, renderMeCard,
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
