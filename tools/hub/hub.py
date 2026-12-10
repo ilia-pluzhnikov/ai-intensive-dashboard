@@ -19,6 +19,7 @@ push не затирает hub.json, который в бакете поменя
 materials[].file, author.avatar, extras[].image, useful[].image.
 """
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ import string
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -43,6 +45,21 @@ FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 URL_RE = re.compile(r"^https?://[^\s\"'<>]+$")
 
 MATERIAL_TYPES = {"video", "slides", "pdf", "text", "clip", "link"}
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CHAPTER_TIME_RE = re.compile(r"^(?:\d{2}:)?[0-5]\d:[0-5]\d$")
+LINK_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
+
+# Ключи, которые читает страница (js/hub.js); любой другой — скорее всего опечатка
+KNOWN_KEYS = {
+    "hub": {"cohort", "period", "callTime", "author", "links", "weeks", "lessons", "useful", "updated"},
+    "lesson": {"n", "week", "date", "title", "points", "materials", "extras", "homework", "chapters"},
+    "material": {"type", "title", "note", "url", "file"},
+    "homework": {"text", "due", "submit"},
+}
+# Из России открываются только через VPN, а ученики в основном там
+VPN_HOSTS = ("claude.ai", "chatgpt.com")
+MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
+          "июля", "августа", "сентября", "октября", "ноября", "декабря")
 
 # sha256 боевого hub.json после последнего pull или push этой копии; в бакет не уходит
 SYNCED = ".synced"
@@ -106,7 +123,10 @@ def load(directory):
     path = directory / "hub.json"
     if not path.exists():
         raise SystemExit(f"нет {path}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"{path}: не JSON — строка {error.lineno}, столбец {error.colno}: {error.msg}")
 
 
 def dump(hub):
@@ -150,9 +170,15 @@ def hub_files(hub):
     return found
 
 
-def check(hub, directory):
-    """Проверить hub.json: (ошибки, предупреждения, имена упомянутых файлов)."""
+def check(hub, directory, today=None):
+    """Проверить hub.json: (ошибки, предупреждения, имена упомянутых файлов).
+
+    today — с какой датой сверять прошедшие уроки (по умолчанию сегодня).
+    """
     errors, warnings, used = [], [], set()
+    if not isinstance(hub, dict):
+        return ["hub.json: нужен объект {cohort, lessons, …}"], warnings, used
+    today = today or date.today()
 
     def need_text(value, where):
         if not isinstance(value, str) or not value.strip():
@@ -161,15 +187,45 @@ def check(hub, directory):
     def need_url(value, where):
         if not isinstance(value, str) or not URL_RE.match(value):
             errors.append(f"{where}: нужна ссылка http(s)")
+        else:
+            vpn_only(value, where)
+
+    def vpn_only(url, where):
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        for blocked in VPN_HOSTS:
+            if host == blocked or host.endswith(f".{blocked}"):
+                warnings.append(f"{where}: ссылка на {blocked} — из России открывается только через VPN")
 
     def need_file(name, where):
         if not isinstance(name, str) or not FILE_RE.match(name):
             errors.append(f"{where}: в имени только латиница, цифры, точка, дефис и подчёркивание")
+        elif Path(name).suffix.lower() not in CONTENT_TYPES:
+            errors.append(f"{where}: файлы «{Path(name).suffix or 'без расширения'}» бакет отдаст без типа — "
+                          f"годятся {', '.join(CONTENT_TYPES)}")
         elif not (directory / "files" / name).is_file():
             errors.append(f"{where}: нет файла files/{name}")
         else:
             used.add(name)
 
+    def need_list(value, where, what):
+        if isinstance(value, list):
+            return value
+        errors.append(f"{where}: нужен список {what}")
+        return []
+
+    def need_object(value, where, what):
+        if not isinstance(value, dict):
+            errors.append(f"{where}: нужен объект {what}")
+        return isinstance(value, dict)
+
+    def known_keys(item, kind, where):
+        for name in item:
+            if name not in KNOWN_KEYS[kind]:
+                guess = difflib.get_close_matches(str(name), KNOWN_KEYS[kind], n=1)
+                hint = f" — может, {guess[0]}?" if guess else ""
+                warnings.append(f"{where}: незнакомый ключ «{name}», страница его не читает{hint}")
+
+    known_keys(hub, "hub", "hub.json")
     need_text(hub.get("cohort"), "cohort")
     author = hub.get("author")
     if author is not None:
@@ -191,6 +247,8 @@ def check(hub, directory):
     numbers = set()
     for index, lesson in enumerate(lessons):
         where = f"lessons[{index}]"
+        if not need_object(lesson, where, "урока {n, date, title, …}"):
+            continue
         number = lesson.get("n")
         if not isinstance(number, int) or number < 1:
             errors.append(f"{where}.n: нужен номер урока")
@@ -199,18 +257,29 @@ def check(hub, directory):
             if number in numbers:
                 errors.append(f"{where}: номер повторяется")
             numbers.add(number)
+        known_keys(lesson, "lesson", where)
         need_text(lesson.get("title"), f"{where}.title")
-        try:
-            date.fromisoformat(lesson.get("date"))
-        except (TypeError, ValueError):
+        # date.fromisoformat с Python 3.11 берёт и 20261211, а страница понимает только ГГГГ-ММ-ДД
+        day = lesson.get("date")
+        if not isinstance(day, str) or not DATE_RE.match(day):
             errors.append(f"{where}.date: нужна дата ГГГГ-ММ-ДД")
+            day = None
+        else:
+            try:
+                day = date.fromisoformat(day)
+            except ValueError:
+                errors.append(f"{where}.date: такой даты нет — {day}")
+                day = None
         if "week" in lesson and (not isinstance(lesson["week"], int) or lesson["week"] < 1):
             errors.append(f"{where}.week: нужен номер недели")
-        for point in lesson.get("points", []):
+        for point in need_list(lesson.get("points", []), f"{where}.points", "пунктов"):
             need_text(point, f"{where}.points")
 
-        for position, material in enumerate(lesson.get("materials", [])):
+        for position, material in enumerate(need_list(lesson.get("materials", []), f"{where}.materials", "материалов")):
             spot = f"{where}.materials[{position}]"
+            if not need_object(material, spot, "{type, title, file или url}"):
+                continue
+            known_keys(material, "material", spot)
             if material.get("type") not in MATERIAL_TYPES:
                 errors.append(f"{spot}.type: один из {', '.join(sorted(MATERIAL_TYPES))}")
             need_text(material.get("title"), f"{spot}.title")
@@ -218,19 +287,42 @@ def check(hub, directory):
                 errors.append(f"{spot}: нужно одно из двух — file или url")
             elif "url" in material:
                 need_url(material["url"], f"{spot}.url")
+            if material.get("type") == "clip" and not str(material.get("file", "")).lower().endswith(".mp4"):
+                errors.append(f"{spot}: выжимка (clip) играет прямо на странице — нужен file с роликом .mp4")
 
-        for position, extra in enumerate(lesson.get("extras", [])):
+        for position, extra in enumerate(need_list(lesson.get("extras", []), f"{where}.extras", "карточек")):
             spot = f"{where}.extras[{position}]"
+            if not need_object(extra, spot, "{kind, title, url, image}"):
+                continue
             need_text(extra.get("title"), f"{spot}.title")
             need_url(extra.get("url"), f"{spot}.url")
 
         homework = lesson.get("homework")
-        if homework is not None:
+        if homework is not None and need_object(homework, f"{where}.homework", "{text, due, submit}"):
+            known_keys(homework, "homework", f"{where}.homework")
             need_text(homework.get("text"), f"{where}.homework.text")
+            for url in LINK_IN_TEXT_RE.findall(str(homework.get("text", ""))):
+                vpn_only(url, f"{where}.homework.text")
             if "submit" in homework:
                 need_url(homework["submit"], f"{where}.homework.submit")
 
-    for index, item in enumerate(hub.get("useful", [])):
+        chapters = need_list(lesson["chapters"], f"{where}.chapters", "глав [{t, title}]") if "chapters" in lesson else []
+        for position, chapter in enumerate(chapters):
+            spot = f"{where}.chapters[{position}]"
+            if not need_object(chapter, spot, "{t, title}"):
+                continue
+            if not isinstance(chapter.get("t"), str) or not CHAPTER_TIME_RE.match(chapter["t"]):
+                errors.append(f"{spot}.t: нужно время ЧЧ:ММ:СС или ММ:СС")
+            need_text(chapter.get("title"), f"{spot}.title")
+
+        # Как isOpen в js/hub.js: без материалов, карточек и домашки вкладка заперта
+        opened = lesson.get("materials") or lesson.get("extras") or lesson.get("homework")
+        if day and day < today and not opened:
+            warnings.append(f"{where} прошёл {day.day} {MONTHS[day.month - 1]}, а вкладка под замком")
+
+    for index, item in enumerate(need_list(hub.get("useful", []), "useful", "карточек")):
+        if not need_object(item, f"useful[{index}]", "{kind, title, url, image}"):
+            continue
         need_text(item.get("title"), f"useful[{index}].title")
         need_url(item.get("url"), f"useful[{index}].url")
 
@@ -242,7 +334,8 @@ def check(hub, directory):
         for path in sorted(files.iterdir()):
             if path.is_file() and path.name not in used:
                 warnings.append(f"files/{path.name}: не упомянут в hub.json — в бакет не уйдёт")
-    return errors, warnings, used
+    # Одна и та же ссылка в тексте домашки не должна повторять предупреждение
+    return errors, list(dict.fromkeys(warnings)), used
 
 
 def report(errors, warnings):

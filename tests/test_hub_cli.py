@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -279,6 +280,120 @@ class PushGuardTest(CliTest):
         self.assertIn("заливать нечего", printed)
         self.assertEqual(self.bucket.uploads, [])
         self.assertEqual(self.synced(), self.bucket_digest())
+
+
+class CheckTest(CliTest):
+    """check must catch the data the page breaks on, and say where."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_local(sample_hub(), SAMPLE_FILES)
+
+    def check(self, change=None, today=date(2030, 1, 1)):
+        data = sample_hub()
+        if change:
+            change(data)
+        return hub.check(data, self.dir, today=today)
+
+    def assert_error(self, change, *parts):
+        errors, _, _ = self.check(change)
+        self.assertTrue(any(all(part in line for part in parts) for line in errors), errors)
+
+    def assert_warning(self, change, *parts, today=date(2030, 1, 1)):
+        errors, warnings, _ = self.check(change, today)
+        self.assertEqual(errors, [])
+        self.assertTrue(any(all(part in line for part in parts) for line in warnings), warnings)
+
+    def test_sample_is_clean(self):
+        self.assertEqual(self.check()[:2], ([], []))
+
+    def test_lesson_must_be_an_object(self):
+        self.assert_error(lambda d: d["lessons"].append("Урок 3"), "lessons[2]", "объект")
+
+    def test_points_must_be_a_list_of_texts(self):
+        self.assert_error(lambda d: d["lessons"][0].update(points="Пункт один"), "урок 1.points", "список")
+        self.assert_error(lambda d: d["lessons"][0].update(points=["Пункт", " "]), "урок 1.points")
+
+    def test_homework_must_be_an_object(self):
+        self.assert_error(lambda d: d["lessons"][0].update(homework="Сделай шаг"), "урок 1.homework", "объект")
+
+    def test_date_pattern_and_real_day(self):
+        self.assert_error(lambda d: d["lessons"][1].update(date="20300104"), "урок 2.date", "ГГГГ-ММ-ДД")
+        self.assert_error(lambda d: d["lessons"][1].update(date="2030-02-30"), "урок 2.date", "такой даты нет")
+
+    def test_clip_needs_an_mp4_file(self):
+        def clip_by_link(data):
+            data["lessons"][0]["materials"][2] = {"type": "clip", "title": "Выжимка", "url": "https://example.com/clip"}
+        self.assert_error(clip_by_link, "урок 1.materials[2]", ".mp4")
+        self.assert_error(lambda d: d["lessons"][0]["materials"][2].update(file="lesson-1-transcript.md"),
+                          "урок 1.materials[2]", ".mp4")
+
+    def test_file_extension_must_have_a_content_type(self):
+        (self.dir / "files" / "author.gif").write_bytes(b"x")
+        self.assert_error(lambda d: d["author"].update(avatar="author.gif"), "author.avatar", ".gif")
+
+    def test_chapters_format(self):
+        good = [{"t": "00:46:52", "title": "Git"}, {"t": "05:30", "title": "Начало"}]
+        self.assertEqual(self.check(lambda d: d["lessons"][0].update(chapters=good))[0], [])
+        self.assert_error(lambda d: d["lessons"][0].update(chapters="00:46:52 Git"), "урок 1.chapters", "список")
+        self.assert_error(lambda d: d["lessons"][0].update(chapters=["Git"]), "урок 1.chapters[0]", "объект")
+        for bad in ("46:52:1", "0:61:00", "4652", "", None):
+            self.assert_error(lambda d: d["lessons"][0].update(chapters=[{"t": bad, "title": "Git"}]),
+                              "урок 1.chapters[0].t", "ЧЧ:ММ:СС")
+        self.assert_error(lambda d: d["lessons"][0].update(chapters=[{"t": "01:00", "title": " "}]),
+                          "урок 1.chapters[0].title")
+
+    def test_unknown_keys_are_reported_with_a_guess(self):
+        self.assert_warning(lambda d: d.update(updatd="2030-01-01"), "hub.json", "updatd", "updated")
+        self.assert_warning(lambda d: d["lessons"][1].update(matrials=[]), "урок 2", "matrials", "materials")
+        self.assert_warning(lambda d: d["lessons"][0]["materials"][0].update(nte="x"), "урок 1.materials[0]", "nte")
+        self.assert_warning(lambda d: d["lessons"][0]["homework"].update(sumbit="x"), "урок 1.homework", "sumbit")
+
+    def test_known_new_keys_are_fine(self):
+        def change(data):
+            data["updated"] = "2030-01-02"
+            data["lessons"][0]["chapters"] = [{"t": "00:00:00", "title": "Начало"}]
+            data["lessons"][0]["homework"]["due"] = "до пятницы"
+        self.assertEqual(self.check(change)[:2], ([], []))
+
+    def test_past_lesson_under_a_lock(self):
+        self.assert_warning(None, "урок 2 прошёл 4 января, а вкладка под замком", today=date(2030, 1, 5))
+        self.assertEqual(self.check(today=date(2030, 1, 4))[1], [])
+        self.assertEqual(self.check(lambda d: d["lessons"][1].update(extras=d["lessons"][0]["extras"]),
+                                    today=date(2030, 1, 5))[1], [])
+
+    def test_links_that_need_a_vpn(self):
+        self.assert_warning(lambda d: d["lessons"][0]["extras"][0].update(url="https://claude.ai/public/artifacts/x"),
+                            "урок 1.extras[0].url", "claude.ai", "VPN")
+        self.assert_warning(lambda d: d["lessons"][0]["homework"].update(text="Открой [чат](https://www.chatgpt.com/g/x)"),
+                            "урок 1.homework", "chatgpt.com", "VPN")
+        self.assertEqual(self.check(lambda d: d["links"].update(other="https://notclaude.ai/x"))[1], [])
+
+    def test_broken_shapes_give_messages_not_tracebacks(self):
+        broken = [
+            [],
+            {"cohort": "x", "lessons": [None, 1, {"n": 1, "date": 5, "title": "x", "materials": "x", "extras": {"a": 1},
+                                                  "homework": [], "points": 5, "chapters": {"t": 1}}]},
+            {"cohort": "x", "lessons": [{"n": 1, "date": "2030-01-01", "title": "x", "materials": [1, None, {"type": "clip"}],
+                                         "extras": [1], "homework": {"text": 5, "submit": 5}}],
+             "useful": [1, {"image": 5}], "links": [], "author": "x"},
+            {"cohort": "x", "lessons": [{"n": 1, "date": "2030-01-01", "title": "x"}], "useful": "x"},
+        ]
+        for data in broken:
+            errors, _, _ = hub.check(data, self.dir, today=date(2030, 1, 1))
+            self.assertTrue(errors, data)
+
+    def test_cli_check_on_broken_data_and_broken_json(self):
+        data = sample_hub()
+        data["lessons"][0]["homework"] = "Сделай шаг"
+        hub.save(self.dir, data)
+        code, printed = self.cli("check")
+        self.assertEqual(code, 1)
+        self.assertIn("урок 1.homework", printed)
+        (self.dir / "hub.json").write_text('{"cohort": "x",\n  "lessons": [}\n', encoding="utf-8")
+        code, printed = self.cli("check")
+        self.assertIsInstance(code, str)
+        self.assertIn("строка 2", code)
 
 
 if __name__ == "__main__":
