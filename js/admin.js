@@ -113,7 +113,8 @@ function getAllTasks() {
   cohortData.weeks.forEach(week => {
     week.sections.forEach(section => {
       section.tasks.forEach(task => {
-        tasks.push({ ...task, week: week.week });
+        // a string in the data would glue the sum together and land in the table as is
+        tasks.push({ ...task, points: Number(task.points) || 0, week: week.week });
       });
     });
   });
@@ -247,13 +248,13 @@ function renderTaskRow(task, indent = false) {
   const optBadge = task.optional
     ? ' <span class="opt-badge" title="Опционально — не входит в максимум баллов, но даёт бонусные очки">опционально</span>'
     : '';
-  html += `<td class="task-name ${indent ? 'indented' : ''}">${task.title}${optBadge} <span style="color: var(--text-dim)">(+${task.points})</span></td>`;
+  html += `<td class="task-name ${indent ? 'indented' : ''}">${escapeHtml(task.title)}${optBadge} <span style="color: var(--text-dim)">(+${Number(task.points) || 0})</span></td>`;
 
   cohortData.students.forEach(student => {
     const checkins = cohortData.checkins[student.id] || [];
     const done = checkins.includes(task.id);
     html += `
-      <td class="clickable" onclick="toggleCheckin('${student.id}', '${task.id}')">
+      <td class="clickable" data-student="${escapeHtml(student.id)}" data-task="${escapeHtml(task.id)}">
         <span class="check ${done ? 'done' : 'pending'}">${done ? '✓' : '○'}</span>
       </td>
     `;
@@ -287,16 +288,16 @@ function renderTable() {
     // Week header
     html += `
       <tr class="week-header">
-        <td colspan="${studentCount + 1}">НЕДЕЛЯ ${week.week}: ${week.title}</td>
+        <td colspan="${studentCount + 1}">НЕДЕЛЯ ${escapeHtml(week.week)}: ${escapeHtml(week.title)}</td>
       </tr>
     `;
 
     week.sections.forEach((section, sectionIdx) => {
       if (section.type === 'call') {
-        const dateStr = section.date ? ` (${section.date})` : '';
+        const dateStr = section.date ? ` (${escapeHtml(section.date)})` : '';
         html += `
           <tr class="call-header">
-            <td class="call-title">${section.title}${dateStr}</td>
+            <td class="call-title">${escapeHtml(section.title)}${dateStr}</td>
             ${cohortData.students.map(() => '<td></td>').join('')}
           </tr>
         `;
@@ -307,7 +308,7 @@ function renderTable() {
       } else if (section.type === 'homework') {
         html += `
           <tr class="homework-header">
-            <td class="homework-title" colspan="${studentCount + 1}">${section.title}:</td>
+            <td class="homework-title" colspan="${studentCount + 1}">${escapeHtml(section.title)}:</td>
           </tr>
         `;
 
@@ -357,6 +358,12 @@ function renderAdmin() {
 
   renderTable();
 }
+
+// A click on a cell toggles its checkin: the ids live in data attributes, never in code built from the data
+document.addEventListener('click', (e) => {
+  const cell = e.target.closest('td[data-task]');
+  if (cell) toggleCheckin(cell.dataset.student, cell.dataset.task);
+});
 
 // Warn on unsaved changes
 window.addEventListener('beforeunload', (e) => {

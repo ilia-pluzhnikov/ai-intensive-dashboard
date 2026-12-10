@@ -122,7 +122,7 @@ function renderProgressBar() {
     <div class="zone-label danger">Danger Zone</div>
     <div class="zone-label safe">Safe Zone</div>
     <div class="week-markers">
-      ${cohortData.weeks.map(w => `<div class="week-marker">Week ${w.week}</div>`).join('')}
+      ${cohortData.weeks.map(w => `<div class="week-marker">Week ${escapeHtml(w.week)}</div>`).join('')}
     </div>
     <div class="finish-line"></div>
   `;
@@ -132,8 +132,8 @@ function renderProgressBar() {
     getStudentPoints(b.id) - getStudentPoints(a.id)
   );
 
-  // Find leader (most points)
-  const leaderPoints = Math.max(...sortedStudents.map(s => getStudentPoints(s.id)));
+  // The crown by the rule of the hub (js/race.js): a running leader with points beyond the head start
+  const leaders = new Set(Race.standings(cohortData, getNow()).filter(row => row.leader).map(row => row.student.id));
 
   html += '<div class="student-lanes">';
   sortedStudents.forEach((student, i) => {
@@ -141,8 +141,7 @@ function renderProgressBar() {
     const state = getStudentState(student.id);
     const avatarSrc = AVATAR_RE.test(student.avatar || '') ? AVATAR_PATH + encodeURIComponent(student.avatar) : null;
     const name = escapeHtml(student.name);
-    const points = getStudentPoints(student.id);
-    const isLeader = points === leaderPoints && points > 0;
+    const isLeader = leaders.has(student.id);
 
     const isDropped = state === 'dropped';
     const inDanger = !isDropped && (state === 'stressed' || state === 'bitten');
@@ -249,17 +248,17 @@ function renderCheckinsTable() {
     // Week header
     html += `
       <tr class="week-header">
-        <td colspan="${studentCount + 1}">НЕДЕЛЯ ${week.week}: ${week.title}</td>
+        <td colspan="${studentCount + 1}">НЕДЕЛЯ ${escapeHtml(week.week)}: ${escapeHtml(week.title)}</td>
       </tr>
     `;
 
     week.sections.forEach(section => {
       if (section.type === 'call') {
         // Call section - boxed header
-        const dateStr = section.date ? ` (${section.date})` : '';
+        const dateStr = section.date ? ` (${escapeHtml(section.date)})` : '';
         html += `
           <tr class="call-header">
-            <td class="call-title">${section.title}${dateStr}</td>
+            <td class="call-title">${escapeHtml(section.title)}${dateStr}</td>
             ${cohortData.students.map(() => '<td></td>').join('')}
           </tr>
         `;
@@ -272,7 +271,7 @@ function renderCheckinsTable() {
         // Homework section - indented
         html += `
           <tr class="homework-header">
-            <td class="homework-title" colspan="${studentCount + 1}">${section.title}:</td>
+            <td class="homework-title" colspan="${studentCount + 1}">${escapeHtml(section.title)}:</td>
           </tr>
         `;
 
@@ -314,7 +313,7 @@ function renderTaskRow(task, indent = false) {
   const optBadge = task.optional
     ? ' <span class="opt-badge" title="Опционально — не входит в максимум баллов, но даёт бонусные очки">опционально</span>'
     : '';
-  html += `<td class="task-name ${indent ? 'indented' : ''}">${task.title}${optBadge}</td>`;
+  html += `<td class="task-name ${indent ? 'indented' : ''}">${escapeHtml(task.title)}${optBadge}</td>`;
 
   cohortData.students.forEach(student => {
     const checkins = cohortData.checkins[student.id] || [];

@@ -80,6 +80,63 @@ test('admin save: no new password given — no retry, the checkins stay unsaved'
   }
 });
 
+// The table of the admin drawn into a string, from the given data; a click on a cell is handed
+// to the listener the page put on the document, as a browser would
+function adminTable(data) {
+  const table = { innerHTML: '' };
+  const listeners = [];
+  const sandbox = {
+    console: { log() {}, error() {} },
+    setTimeout: () => 0,
+    addEventListener() {},
+    document: {
+      addEventListener: (type, listener) => listeners.push({ type, listener }),
+      getElementById: id => (id === 'checkins-table' ? table : { textContent: '', classList: { add() {}, remove() {} } }),
+    },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, 'js', 'admin.js'), 'utf8'), sandbox);
+  sandbox.data = data;
+  vm.runInContext('cohortData = data; renderTable();', sandbox);
+  const click = cell => listeners.filter(l => l.type === 'click').forEach(l => l.listener({
+    target: { closest: selector => (selector === 'td[data-task]' ? cell : null) },
+  }));
+  return { html: () => table.innerHTML, click, checkins: () => vm.runInContext('cohortData.checkins', sandbox) };
+}
+
+const HOSTILE = '<img src=x onerror="window.__pwned=1">';
+
+test('admin table: titles, dates and points from the data are text, never markup', () => {
+  const { html } = adminTable({
+    students: [{ id: 'ann', name: 'Аня' }],
+    weeks: [{
+      week: HOSTILE,
+      title: HOSTILE,
+      sections: [
+        { type: 'call', title: HOSTILE, date: HOSTILE, tasks: [{ id: 'a', title: HOSTILE, points: HOSTILE }] },
+        { type: 'homework', title: HOSTILE, tasks: [{ id: 'b', title: HOSTILE, points: 2 }] },
+      ],
+    }],
+    checkins: {},
+  });
+  assert.ok(!html().includes('<img src=x'), 'no tag from the data');
+  assert.ok(!html().includes('onerror="'), 'no live handler');
+  assert.ok(html().includes('(+0)'), 'points are a number');
+});
+
+test('admin table: a cell names its student and task in data attributes, a click toggles the checkin', () => {
+  const page = adminTable({
+    students: [{ id: "x');alert(1);('", name: 'Аня' }],
+    weeks: [{ week: 1, title: 'Старт', sections: [{ type: 'call', title: 'Созвон', tasks: [{ id: 'a', title: 'Был', points: 1 }] }] }],
+    checkins: {},
+  });
+  assert.ok(!/\sonclick="toggleCheckin/.test(page.html()), 'no handler built from the data');
+  assert.ok(page.html().includes('data-student="x&#039;);alert(1);(&#039;" data-task="a"'));
+  page.click({ dataset: { student: "x');alert(1);('", task: 'a' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(page.checkins())), { "x');alert(1);('": ['a'] });
+});
+
 test('admin save: a password that passes saves at once, nothing is asked', async () => {
   const page = admin({ answers: [200], replies: [] });
   await page.save();
