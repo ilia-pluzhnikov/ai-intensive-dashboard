@@ -13,12 +13,16 @@
   // Head start for every student
   const BONUS_POINTS = 10;
 
-  /** Every task of the cohort, flat, each with its week number */
+  /** Every task of the cohort, flat, each with its week number; points are always a number */
   function allTasks(data) {
     const tasks = [];
     (data.weeks || []).forEach(week => {
       (week.sections || []).forEach(section => {
-        (section.tasks || []).forEach(task => tasks.push({ ...task, week: week.week }));
+        (section.tasks || []).forEach(task => {
+          // a string in the data would glue the sum together and land in the markup as is
+          const points = Number(task.points);
+          tasks.push({ ...task, points: Number.isFinite(points) ? points : 0, week: week.week });
+        });
       });
     });
     return tasks;
@@ -78,8 +82,10 @@
       position: studentPosition(data, student.id),
       state: studentState(data, student.id, now),
     })).sort((a, b) => b.points - a.points);
-    const top = Math.max(0, ...rows.map(row => row.points));
-    return rows.map(row => ({ ...row, leader: row.state !== 'dropped' && row.points === top && top > 0 }));
+    // The crown goes to a runner who has done something: the head start alone wins nothing
+    const running = rows.filter(row => row.state !== 'dropped');
+    const top = Math.max(0, ...running.map(row => row.points));
+    return rows.map(row => ({ ...row, leader: row.state !== 'dropped' && row.points === top && top > BONUS_POINTS }));
   }
 
   const api = {

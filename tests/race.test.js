@@ -80,7 +80,32 @@ test('standings: from the leader down, and only a running student leads', () => 
 });
 
 test('standings: nobody leads before anyone has points', () => {
-  const empty = { ...data, weeks: [{ week: 1, sections: [{ tasks: [] }] }], checkins: {} };
-  const bare = { ...empty, students: [] };
-  assert.deepEqual(standings(bare, at('2026-12-13')), []);
+  const rows = standings({ ...data, checkins: {} }, at('2026-12-13'));
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every(row => row.points === BONUS_POINTS));
+  assert.deepEqual(rows.filter(r => r.leader), []);
+  assert.deepEqual(standings({ ...data, students: [] }, at('2026-12-13')), []);
+});
+
+test('standings: a dropped student with the most points leaves the crown to the best of the rest', () => {
+  const rows = standings({ ...data, checkins: { dan: ['a', 'b', 'c'], bob: ['a'] } }, at('2026-12-13'));
+  assert.equal(rows[0].student.id, 'dan');
+  assert.deepEqual(rows.filter(r => r.leader).map(r => r.student.id), ['bob']);
+});
+
+test('points: whatever is in task.points, the sum is a number', () => {
+  const odd = {
+    ...data,
+    weeks: [{ week: 1, sections: [{ tasks: [
+      { id: 'a', points: '5' },
+      { id: 'b', points: '<img src=x onerror=alert(1)>' },
+      { id: 'c' },
+      { id: 'd', points: 10 },
+    ] }] }],
+    checkins: { ann: ['a', 'b', 'c', 'd'] },
+  };
+  assert.deepEqual(allTasks(odd).map(t => t.points), [5, 0, 0, 10]);
+  assert.equal(studentPoints(odd, 'ann'), 15 + BONUS_POINTS);
+  assert.equal(maxPoints(odd), 15 + BONUS_POINTS);
+  assert.equal(standings(odd, at('2026-12-13'))[0].points, 15 + BONUS_POINTS);
 });
