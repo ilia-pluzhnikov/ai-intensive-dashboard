@@ -12,7 +12,8 @@
     python tools/hub/hub.py pull [--files]     забрать hub.json (и файлы) из бакета
 
 hub.json правится руками; длинный текст домашки проще внести командой homework.
-Файлы уроков кладутся в live/hub/<ключ>/files/ и упоминаются в materials[].file.
+Файлы уроков кладутся в live/hub/<ключ>/files/ и упоминаются в hub.json:
+materials[].file, author.avatar, extras[].image, useful[].image.
 """
 import argparse
 import json
@@ -104,6 +105,34 @@ def link(directory):
     return f"{SITE}/hub.html?k={directory.name}"
 
 
+def hub_files(hub):
+    """Все файлы, которые упоминает hub.json, парами (место, имя): по ним check проверяет, а pull забирает."""
+    found = []
+
+    def take(item, field, where):
+        if isinstance(item, dict) and field in item:
+            found.append((where, item[field]))
+
+    def listed(value):
+        return value if isinstance(value, list) else []
+
+    if not isinstance(hub, dict):
+        return found
+    take(hub.get("author"), "avatar", "author.avatar")
+    for index, lesson in enumerate(listed(hub.get("lessons"))):
+        if not isinstance(lesson, dict):
+            continue
+        number = lesson.get("n")
+        where = f"урок {number}" if isinstance(number, int) and number >= 1 else f"lessons[{index}]"
+        for position, material in enumerate(listed(lesson.get("materials"))):
+            take(material, "file", f"{where}.materials[{position}].file")
+        for position, extra in enumerate(listed(lesson.get("extras"))):
+            take(extra, "image", f"{where}.extras[{position}].image")
+    for index, item in enumerate(listed(hub.get("useful"))):
+        take(item, "image", f"useful[{index}].image")
+    return found
+
+
 def check(hub, directory):
     """Проверить hub.json: (ошибки, предупреждения, имена упомянутых файлов)."""
     errors, warnings, used = [], [], set()
@@ -131,8 +160,6 @@ def check(hub, directory):
             errors.append("author: нужен объект {name, avatar}")
         else:
             need_text(author.get("name"), "author.name")
-            if "avatar" in author:
-                need_file(author["avatar"], "author.avatar")
     links = hub.get("links", {})
     if not isinstance(links, dict):
         errors.append("links: нужен объект {имя: ссылка}")
@@ -172,17 +199,13 @@ def check(hub, directory):
             need_text(material.get("title"), f"{spot}.title")
             if ("file" in material) == ("url" in material):
                 errors.append(f"{spot}: нужно одно из двух — file или url")
-            elif "file" in material:
-                need_file(material["file"], f"{spot}.file")
-            else:
+            elif "url" in material:
                 need_url(material["url"], f"{spot}.url")
 
         for position, extra in enumerate(lesson.get("extras", [])):
             spot = f"{where}.extras[{position}]"
             need_text(extra.get("title"), f"{spot}.title")
             need_url(extra.get("url"), f"{spot}.url")
-            if "image" in extra:
-                need_file(extra["image"], f"{spot}.image")
 
         homework = lesson.get("homework")
         if homework is not None:
@@ -193,8 +216,9 @@ def check(hub, directory):
     for index, item in enumerate(hub.get("useful", [])):
         need_text(item.get("title"), f"useful[{index}].title")
         need_url(item.get("url"), f"useful[{index}].url")
-        if "image" in item:
-            need_file(item["image"], f"useful[{index}].image")
+
+    for where, name in hub_files(hub):
+        need_file(name, where)
 
     files = directory / "files"
     if files.exists():
@@ -362,7 +386,8 @@ def cmd_pull(args):
     target.write_bytes(remote)
     print(f"hub.json → {target}")
     if args.files:
-        names = {m["file"] for lesson in hub.get("lessons", []) for m in lesson.get("materials", []) if "file" in m}
+        # Имя из бакета становится путём на диске, поэтому только безопасные имена
+        names = {name for _, name in hub_files(hub) if isinstance(name, str) and FILE_RE.match(name)}
         for name in sorted(names):
             local = directory / "files" / name
             if local.exists() and local.stat().st_size == remote_size(f"{prefix}/files/{name}"):
@@ -375,7 +400,7 @@ def cmd_pull(args):
             print(f"  ↓ {name} ({megabytes(len(data))})")
 
 
-def main():
+def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Хаб потока: данные для hub.html")
     parser.add_argument("--key", help="ключ хаба, если в live/hub их несколько или папки ещё нет")
@@ -403,7 +428,7 @@ def main():
     pull.add_argument("--force", action="store_true", help="затереть локальный hub.json боевым")
     pull.set_defaults(run=cmd_pull)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.run(args)
 
 
