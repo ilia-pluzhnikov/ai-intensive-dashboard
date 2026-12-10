@@ -396,5 +396,106 @@ class CheckTest(CliTest):
         self.assertIn("строка 2", code)
 
 
+TRANSCRIPT = "\n".join([
+    "\ufeff# Урок 1: выдуманный созвон",
+    "",
+    "**Дата:** 1 января 2030",
+    "",
+    "## Оглавление",
+    "",
+    "- **00:00:00** — Начало",
+    "- **00:46:52** – Git и история",
+    "- **01:02:52** - Push и pull",
+    "- **01:05:10** − Минус вместо тире",
+    "- 1:10:05 — Без звёздочек",
+    "- **01:20** — Без секунд",
+    "- **Приложение** — не глава, а ссылка на файл",
+    "",
+    "### Подраздел внутри оглавления",
+    "- **01:30:00** — Ещё глава",
+    "",
+    "## Начало встречи",
+    "",
+    "- **02:00:00** — это уже текст, не оглавление",
+    "",
+])
+
+TRANSCRIPT_CHAPTERS = [
+    {"t": "00:00:00", "title": "Начало"},
+    {"t": "00:46:52", "title": "Git и история"},
+    {"t": "01:02:52", "title": "Push и pull"},
+    {"t": "01:05:10", "title": "Минус вместо тире"},
+    {"t": "01:10:05", "title": "Без звёздочек"},
+    {"t": "01:20:00", "title": "Без секунд"},
+    {"t": "01:30:00", "title": "Ещё глава"},
+]
+
+
+class TocChaptersTest(unittest.TestCase):
+    def test_reads_only_the_table_of_contents(self):
+        self.assertEqual(hub.toc_chapters(TRANSCRIPT), TRANSCRIPT_CHAPTERS)
+
+    def test_no_section_and_an_empty_section(self):
+        self.assertIsNone(hub.toc_chapters("# Урок\n\n## Начало\n\n- **00:01:00** — тема\n"))
+        self.assertEqual(hub.toc_chapters("## Оглавление\n\nскоро будет\n\n## Начало\n"), [])
+
+
+class ChaptersCommandTest(CliTest):
+    def setUp(self):
+        super().setUp()
+        self.write_local(sample_hub(), SAMPLE_FILES)
+        (self.dir / "files" / "lesson-1-transcript.md").write_text(TRANSCRIPT, encoding="utf-8")
+
+    def test_writes_and_clears_the_chapters(self):
+        code, printed = self.cli("chapters", "1")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("7", printed)
+        written = self.local_hub()
+        self.assertEqual(written["lessons"][0]["chapters"], TRANSCRIPT_CHAPTERS)
+        del written["lessons"][0]["chapters"]
+        self.assertEqual(written, sample_hub())
+        self.assertEqual(hub.check(self.local_hub(), self.dir)[0], [])
+
+        code, printed = self.cli("chapters", "1", "--clear")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.local_hub(), sample_hub())
+        self.assertEqual((self.dir / "hub.json").read_text(encoding="utf-8"), hub.dump(sample_hub()))
+
+    def test_clear_messages_when_there_is_nothing_to_read(self):
+        code, _ = self.cli("chapters", "2")
+        self.assertIn("расшифровки", code)
+        (self.dir / "files" / "lesson-1-transcript.md").write_text("# Урок\n\nтекст\n", encoding="utf-8")
+        code, _ = self.cli("chapters", "1")
+        self.assertIn("## Оглавление", code)
+        (self.dir / "files" / "lesson-1-transcript.md").unlink()
+        code, _ = self.cli("chapters", "1")
+        self.assertIn("pull --files", code)
+        code, _ = self.cli("chapters", "9")
+        self.assertIn("урока 9 нет", code)
+        self.assertEqual(self.local_hub(), sample_hub())
+
+
+class LinkTest(CliTest):
+    def setUp(self):
+        super().setUp()
+        self.write_local(sample_hub(), SAMPLE_FILES)
+
+    def test_link_to_the_hub_and_to_a_lesson(self):
+        code, printed = self.cli("link")
+        self.assertEqual((code, printed.strip()), (0, f"{hub.SITE}/hub.html?k={KEY}"))
+        code, printed = self.cli("link", "2")
+        self.assertEqual((code, printed.strip()), (0, f"{hub.SITE}/hub.html?k={KEY}#lesson-2"))
+        code, _ = self.cli("link", "9")
+        self.assertIn("урока 9 нет", code)
+
+
+class NewMachineTest(CliTest):
+    def test_hint_has_the_right_order(self):
+        with mock.patch.dict(hub.os.environ, {"HUB_KEY": ""}):
+            with self.assertRaises(SystemExit) as stop:
+                hub.hub_dir()
+        self.assertIn("python tools/hub/hub.py --key <ключ> pull --files", str(stop.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()

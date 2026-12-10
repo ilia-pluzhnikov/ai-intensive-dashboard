@@ -5,13 +5,20 @@
 по тому же пути. Ключ — имя папки; он же стоит в ссылке для учеников (?k=<ключ>).
 
     python tools/hub/hub.py init               создать ключ и заготовку hub.json
-    python tools/hub/hub.py link               ссылка для учеников
+    python tools/hub/hub.py link [3]           ссылка для учеников; с номером — сразу на урок
     python tools/hub/hub.py check              проверить hub.json и файлы
     python tools/hub/hub.py homework 3 hw.md --due "до пятницы" --submit URL
-    python tools/hub/hub.py push [--dry-run]   залить в бакет то, что изменилось
+    python tools/hub/hub.py chapters 3 [--clear]   оглавление урока из его расшифровки
+    python tools/hub/hub.py push [--dry-run] [--overwrite]   залить в бакет то, что изменилось
     python tools/hub/hub.py pull [--files]     забрать hub.json (и файлы) из бакета
 
-hub.json правится руками; длинный текст домашки проще внести командой homework.
+На новой машине папки хаба ещё нет — ключ берётся из ссылки в чате потока:
+
+    python tools/hub/hub.py --key <ключ> pull --files
+
+hub.json правится руками; длинный текст домашки проще внести командой homework,
+оглавление записи — командой chapters: она читает раздел «## Оглавление»
+расшифровки урока (материал text с файлом .md) со строками «- **00:46:52** — тема».
 push не затирает hub.json, который в бакете поменяли из другой рабочей копии:
 рядом с hub.json лежит .synced — sha256 боевого hub.json после последнего pull
 или push. Залить свой поверх чужих правок: push --overwrite.
@@ -48,6 +55,11 @@ MATERIAL_TYPES = {"video", "slides", "pdf", "text", "clip", "link"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CHAPTER_TIME_RE = re.compile(r"^(?:\d{2}:)?[0-5]\d:[0-5]\d$")
 LINK_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
+# Оглавление расшифровки: «## Оглавление», под ним строки «- **00:46:52** — тема»;
+# тире любое, звёздочки не обязательны, время без секунд (ЧЧ:ММ) дополняется «:00»
+TOC_HEAD_RE = re.compile(r"^##\s+Оглавление\s*:?\s*$", re.IGNORECASE)
+TOC_LINE_RE = re.compile(
+    r"^\s*[-*+]\s+(?:\*\*)?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?:\*\*)?\s*[-\u2010-\u2015\u2212]\s*(\S.*?)\s*$")
 
 # Ключи, которые читает страница (js/hub.js); любой другой — скорее всего опечатка
 KNOWN_KEYS = {
@@ -113,7 +125,10 @@ def hub_dir(key=None):
         return HUB_ROOT / key
     found = hub_dirs()
     if not found:
-        raise SystemExit("хаба нет: python tools/hub/hub.py init (или pull --key <ключ>)")
+        raise SystemExit(
+            "хаба нет: python tools/hub/hub.py init, а на новой машине — "
+            "python tools/hub/hub.py --key <ключ> pull --files (ключ — в ссылке из чата потока)"
+        )
     if len(found) > 1:
         raise SystemExit("в live/hub несколько хабов — укажи --key")
     return found[0]
@@ -138,8 +153,32 @@ def save(directory, hub):
     (directory / "hub.json").write_text(dump(hub), encoding="utf-8", newline="\n")
 
 
-def link(directory):
-    return f"{SITE}/hub.html?k={directory.name}"
+def link(directory, lesson=None):
+    return f"{SITE}/hub.html?k={directory.name}" + (f"#lesson-{lesson}" if lesson is not None else "")
+
+
+def find_lesson(hub, number):
+    lesson = next((item for item in hub.get("lessons", []) if isinstance(item, dict) and item.get("n") == number), None)
+    if lesson is None:
+        raise SystemExit(f"урока {number} нет в hub.json")
+    return lesson
+
+
+def toc_chapters(text):
+    """Главы из раздела «## Оглавление» расшифровки: [{t, title}]; None — если раздела нет."""
+    chapters = None
+    for line in text.splitlines():
+        if chapters is None:
+            if TOC_HEAD_RE.match(line.strip()):
+                chapters = []
+            continue
+        if re.match(r"^#{1,2}\s", line):
+            break
+        found = TOC_LINE_RE.match(line)
+        if found:
+            hours, minutes, seconds, title = found.groups()
+            chapters.append({"t": f"{int(hours):02d}:{minutes}:{seconds or '00'}", "title": title})
+    return chapters
 
 
 def hub_files(hub):
@@ -486,7 +525,10 @@ def cmd_init(args):
 
 
 def cmd_link(args):
-    print(link(hub_dir(args.key)))
+    directory = hub_dir(args.key)
+    if args.lesson is not None:
+        find_lesson(load(directory), args.lesson)
+    print(link(directory, args.lesson))
 
 
 def cmd_check(args):
@@ -517,6 +559,32 @@ def cmd_homework(args):
         lesson["homework"] = {name: value for name, value in homework.items() if value}
     save(directory, hub)
     print(f"урок {args.lesson}: домашка {'убрана' if args.clear else 'записана'} — дальше check и push")
+
+
+def cmd_chapters(args):
+    directory = hub_dir(args.key)
+    hub = load(directory)
+    lesson = find_lesson(hub, args.lesson)
+    if args.clear:
+        lesson.pop("chapters", None)
+        save(directory, hub)
+        print(f"урок {args.lesson}: оглавление убрано — дальше check и push")
+        return
+    name = next((m["file"] for m in lesson.get("materials", []) if isinstance(m, dict) and m.get("type") == "text"
+                 and str(m.get("file", "")).lower().endswith(".md")), None)
+    if name is None:
+        raise SystemExit(f"у урока {args.lesson} нет расшифровки — материала типа text с файлом .md")
+    path = directory / "files" / name
+    if not path.is_file():
+        raise SystemExit(f"нет файла files/{name} — забери файлы: python tools/hub/hub.py pull --files")
+    chapters = toc_chapters(path.read_text(encoding="utf-8-sig"))
+    if chapters is None:
+        raise SystemExit(f"в files/{name} нет раздела «## Оглавление»")
+    if not chapters:
+        raise SystemExit(f"в разделе «## Оглавление» файла files/{name} нет строк вида «- **00:46:52** — тема»")
+    lesson["chapters"] = chapters
+    save(directory, hub)
+    print(f"урок {args.lesson}: записано глав — {len(chapters)}, дальше check и push")
 
 
 def cmd_push(args):
@@ -602,7 +670,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("init", help="создать ключ и заготовку hub.json").set_defaults(run=cmd_init)
-    commands.add_parser("link", help="ссылка для учеников").set_defaults(run=cmd_link)
+    link_parser = commands.add_parser("link", help="ссылка для учеников; с номером урока — сразу на урок")
+    link_parser.add_argument("lesson", type=int, nargs="?", help="номер урока")
+    link_parser.set_defaults(run=cmd_link)
     commands.add_parser("check", help="проверить hub.json и файлы").set_defaults(run=cmd_check)
 
     homework = commands.add_parser("homework", help="записать домашку урока из файла .md")
@@ -612,6 +682,11 @@ def main(argv=None):
     homework.add_argument("--submit", help="ссылка, куда сдавать")
     homework.add_argument("--clear", action="store_true", help="убрать домашку урока")
     homework.set_defaults(run=cmd_homework)
+
+    chapters = commands.add_parser("chapters", help="оглавление урока из раздела «## Оглавление» его расшифровки")
+    chapters.add_argument("lesson", type=int, help="номер урока")
+    chapters.add_argument("--clear", action="store_true", help="убрать оглавление урока")
+    chapters.set_defaults(run=cmd_chapters)
 
     push = commands.add_parser("push", help="залить в бакет то, что изменилось")
     push.add_argument("--dry-run", action="store_true", help="показать, что уйдёт, и ничего не заливать")
