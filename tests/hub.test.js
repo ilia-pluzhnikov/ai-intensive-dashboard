@@ -1,0 +1,371 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson,
+  materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
+  renderUseful,
+} = require('../js/hub.js');
+
+const KEY = 'Abc123Abc123Abc123Abc1';
+const BASE = `./live/hub/${KEY}/`;
+
+const lessons = [
+  { n: 1, week: 1, date: '2026-12-01', title: 'Первый', materials: [{ type: 'video', title: 'Запись', url: 'https://youtu.be/x' }] },
+  { n: 2, week: 1, date: '2026-12-04', title: 'Второй', homework: { text: 'Сделай' } },
+  { n: 3, week: 2, date: '2026-12-08', title: 'Третий' },
+  { n: 4, week: 2, date: '2026-12-11', title: 'Четвёртый' },
+];
+
+test('keyCandidates: the key from the link goes first, the remembered one second', () => {
+  const other = 'Zzz999Zzz999Zzz999Zzz9';
+  assert.deepEqual(keyCandidates(KEY, other), [KEY, other]);
+});
+
+test('keyCandidates: the same key is tried once', () => {
+  assert.deepEqual(keyCandidates(KEY, KEY), [KEY]);
+});
+
+test('keyCandidates: anything that is not a plain key is dropped', () => {
+  assert.deepEqual(keyCandidates('../../data', null), []);
+  assert.deepEqual(keyCandidates('short', 'has space in it 1234567'), []);
+  assert.deepEqual(keyCandidates(null, KEY), [KEY]);
+});
+
+test('formatDate and weekday read an ISO date without timezone shifts', () => {
+  assert.equal(formatDate('2026-12-08'), '8 декабря');
+  assert.equal(formatDate('2026-12-08', true), '8 дек');
+  assert.equal(weekday('2026-12-08'), 'вторник');
+  assert.equal(weekday('2026-12-11', true), 'Пт');
+  assert.equal(formatDate('nope'), '');
+  assert.equal(weekday(undefined), '');
+});
+
+test('isOpen: materials or homework open a lesson, a bare title does not', () => {
+  assert.equal(isOpen(lessons[0]), true);
+  assert.equal(isOpen(lessons[1]), true);
+  assert.equal(isOpen(lessons[2]), false);
+  assert.equal(isOpen({ materials: [] }), false);
+  assert.equal(isOpen({ extras: [{ title: 'Тренажёр', url: 'https://claude.ai/artifact/x' }] }), true);
+});
+
+test('pickLesson: the first open lesson when nothing is asked for', () => {
+  assert.equal(pickLesson(lessons, []), 1);
+  assert.equal(pickLesson(lessons), 1);
+  assert.equal(pickLesson(lessons.slice(2), [3]), null);
+});
+
+test('pickLesson: the lesson from the link wins, then the remembered one', () => {
+  assert.equal(pickLesson(lessons, ['2', '1']), 2);
+  assert.equal(pickLesson(lessons, [null, '2']), 2);
+});
+
+test('pickLesson: a locked or unknown lesson is never selected', () => {
+  assert.equal(pickLesson(lessons, ['3', '2']), 2);
+  assert.equal(pickLesson(lessons, ['99', null]), 1);
+  assert.equal(pickLesson(lessons, ['nope']), 1);
+});
+
+test('nextLesson: the first lesson without materials dated today or later', () => {
+  assert.equal(nextLesson(lessons, '2026-12-05'), 3);
+  assert.equal(nextLesson(lessons, '2026-12-08'), 3);
+  assert.equal(nextLesson(lessons, '2026-12-09'), 4);
+  assert.equal(nextLesson(lessons, '2026-12-12'), null);
+});
+
+test('materialHref: a hub file resolves under the key, an odd name is refused', () => {
+  assert.equal(materialHref({ file: 'lesson-1-visual.pdf' }, BASE), `${BASE}files/lesson-1-visual.pdf`);
+  assert.equal(materialHref({ file: '../hub.json' }, BASE), null);
+  assert.equal(materialHref({ file: 'a/b.pdf' }, BASE), null);
+});
+
+test('materialHref: only http(s) links pass', () => {
+  assert.equal(materialHref({ url: 'https://youtu.be/x' }, BASE), 'https://youtu.be/x');
+  assert.equal(materialHref({ url: 'javascript:alert(1)' }, BASE), null);
+  assert.equal(materialHref({}, BASE), null);
+});
+
+test('renderInline: markup is escaped before anything else', () => {
+  const html = renderInline('<img src=x onerror=alert(1)> & "кавычки"');
+  assert.ok(!html.includes('<img'));
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(html.includes('&amp;'));
+});
+
+test('renderInline: bold, italic, code and a line break', () => {
+  assert.equal(renderInline('**жирно** __курсив__ `git pull`\nдальше'),
+    '<strong>жирно</strong> <em>курсив</em> <code>git pull</code><br>дальше');
+});
+
+test('renderInline: a labelled link keeps formatting inside its label', () => {
+  const html = renderInline('[**Презентация**](https://figma.com/deck/a?b=1&c=2)');
+  assert.ok(html.includes('href="https://figma.com/deck/a?b=1&amp;c=2"'));
+  assert.ok(html.includes('<strong>Презентация</strong></a>'));
+});
+
+test('renderInline: a bare link stops before sentence punctuation', () => {
+  const html = renderInline('Смотри https://claude.com/download.');
+  assert.ok(html.includes('href="https://claude.com/download"'));
+  assert.ok(html.endsWith('</a>.'));
+});
+
+test('renderInline: underscores inside an address are not italics', () => {
+  const html = renderInline('https://example.com/a__b__c и __курсив__');
+  assert.ok(html.includes('href="https://example.com/a__b__c"'));
+  assert.ok(html.includes('<em>курсив</em>'));
+});
+
+test('renderInline: only http(s) becomes a link', () => {
+  assert.ok(!renderInline('[жми](javascript:alert(1))').includes('<a '));
+});
+
+test('parseHomework: a line of dashes starts a new message, even glued to the text above', () => {
+  const messages = parseHomework('до\nещё\n————————\n\nпосле');
+  assert.deepEqual(messages, [
+    [{ type: 'text', lines: ['до', 'ещё'] }],
+    [{ type: 'text', lines: ['после'] }],
+  ]);
+});
+
+test('parseHomework: a bold line on its own is a heading and opens a message', () => {
+  const messages = parseHomework('Вступление\n\n**✅ Обязательно**\n\nТекст\n\n**🧩 Практика**\n\nЕщё');
+  assert.deepEqual(messages.map(m => m[0]), [
+    { type: 'text', lines: ['Вступление'] },
+    { type: 'heading', text: '✅ Обязательно' },
+    { type: 'heading', text: '🧩 Практика' },
+  ]);
+});
+
+test('parseHomework: numbered lines are steps; the lines under a step are its details', () => {
+  const [message] = parseHomework('1. **Подключите Git** \nПопросите агента\nПокажите скрин\n\n2. **Проверьте секреты**\n\n**3. Поставьте редактор**\nЛюбой');
+  assert.equal(message.length, 1);
+  assert.deepEqual(message[0].items, [
+    { n: 1, lead: '**Подключите Git**', body: ['Попросите агента', 'Покажите скрин'] },
+    { n: 2, lead: '**Проверьте секреты**', body: [] },
+    { n: 3, lead: '**Поставьте редактор**', body: ['Любой'] },
+  ]);
+});
+
+test('parseHomework: steps on consecutive lines, an intro above them stays in the same message', () => {
+  const messages = parseHomework('У кого-то это уже есть\n\n1. Создайте аккаунт\n2. Установите Claude');
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].map(block => block.type), ['text', 'steps']);
+  assert.deepEqual(messages[0][1].items.map(item => item.n), [1, 2]);
+});
+
+test('parseHomework: bullets, and plain text after a list under a heading is the next message', () => {
+  const messages = parseHomework('**⭐ Со звёздочкой**\n\n- **Первый деплой:** выложите\n- Настройте statusline\n\nЕсли застрянете — пишите\n\nИ ещё');
+  assert.equal(messages.length, 2);
+  assert.deepEqual(messages[0][1], { type: 'bullets', items: ['**Первый деплой:** выложите', 'Настройте statusline'] });
+  assert.deepEqual(messages[1].map(block => block.lines[0]), ['Если застрянете — пишите', 'И ещё']);
+});
+
+test('parseHomework: a number in the middle of a line or a year is not a step', () => {
+  const [message] = parseHomework('Сделайте 2-3 штуки\n2026. Год агентов');
+  assert.deepEqual(message, [{ type: 'text', lines: ['Сделайте 2-3 штуки', '2026. Год агентов'] }]);
+});
+
+test('homeworkText: what goes to the clipboard for the agent', () => {
+  const lesson = { n: 3, title: 'Git', homework: { due: 'до пятницы', text: '**1.** Подключи Git' } };
+  assert.equal(homeworkText(lesson), 'Домашка к уроку 3: Git\n\nСрок: до пятницы\n\n**1.** Подключи Git');
+  assert.equal(homeworkText({ n: 1, title: 'Старт', homework: { text: 'Сделай' } }),
+    'Домашка к уроку 1: Старт\n\nСделай');
+});
+
+test('renderTabs: exactly one tab is selected, and only it is in the tab order', () => {
+  const html = renderTabs(lessons, 2);
+  assert.equal((html.match(/aria-selected="true"/g) || []).length, 1);
+  assert.ok(/id="tab-2" data-lesson="2"\s+aria-selected="true" aria-controls="lesson-panel" tabindex="0"/.test(html));
+  assert.ok(/id="tab-1" data-lesson="1"\s+aria-selected="false" aria-controls="lesson-panel" tabindex="-1"/.test(html));
+});
+
+test('renderTabs: a lesson with nothing to show is a disabled tab that cannot be picked', () => {
+  const html = renderTabs(lessons, 1);
+  const locked = html.slice(html.indexOf('id="tab-3"'), html.indexOf('id="tab-4"'));
+  assert.ok(locked.includes('disabled'));
+  assert.ok(!locked.includes('data-lesson'));
+  assert.ok(locked.includes('Откроется после созвона 8 декабря'));
+  assert.ok(locked.includes('8 дек'));
+});
+
+test('renderLesson: the head names the lesson, its week and its day', () => {
+  const html = renderLesson(lessons[0], { weeks: ['Настройка'] }, BASE);
+  assert.ok(html.includes('Урок 1 · Неделя 1 · Настройка'));
+  assert.ok(html.includes('1 декабря, вторник'));
+  assert.ok(html.includes('<h3 class="lesson__title">Первый</h3>'));
+});
+
+test('renderLesson: materials come first, the homework is the last block', () => {
+  const html = renderLesson({
+    n: 1,
+    title: 'Первый',
+    points: ['Раз', 'Два'],
+    materials: [{ type: 'video', title: 'Запись', url: 'https://youtu.be/x' }],
+    homework: { text: 'Сделай', due: 'до пятницы', submit: 'https://t.me/c/1/3' },
+  }, {}, BASE);
+  const order = ['Материалы', 'Коротко об', 'Домашка'].map(title => html.indexOf(`block__title">${title}`));
+  assert.ok(order.every(at => at > 0));
+  assert.deepEqual(order, order.slice().sort((a, b) => a - b));
+  assert.ok(html.includes('data-copy-hw="1"'));
+  assert.ok(html.includes('Сдать в&nbsp;чате'));
+  assert.ok(html.includes('до пятницы'));
+});
+
+test('renderLesson: extras stand as their own block between the recap and the homework', () => {
+  const html = renderLesson({
+    n: 3,
+    title: 'Git',
+    points: ['Раз'],
+    extras: [
+      { kind: 'Тренажёр', title: 'Git-дерево', note: 'Песочница', url: 'https://claude.ai/artifact/x', image: 'lesson-3-git-tree.webp' },
+      { title: 'Без картинки', url: 'https://example.com/' },
+      { title: 'Плохая', url: 'javascript:alert(1)' },
+    ],
+    homework: { text: 'Сделай' },
+  }, {}, BASE);
+  const order = ['Коротко об', 'Полезное к', 'Домашка'].map(title => html.indexOf(`block__title">${title}`));
+  assert.ok(order.every(at => at > 0));
+  assert.deepEqual(order, order.slice().sort((a, b) => a - b));
+  assert.ok(html.includes(`<span class="extra__pic"><img src="${BASE}files/lesson-3-git-tree.webp"`));
+  assert.ok(html.includes('class="extra extra--plain" href="https://example.com/"'));
+  assert.ok(!html.includes('Плохая'));
+});
+
+test('renderLesson: a lesson without extras has no such block', () => {
+  assert.ok(!renderLesson({ n: 1, title: 'Старт', homework: { text: 'Сделай' } }, {}, BASE).includes('Полезное к'));
+});
+
+test('renderLesson: the homework is a chat — the author, bubbles, numbered steps', () => {
+  const lesson = {
+    n: 3,
+    title: 'Git',
+    homework: { text: '**✅ Обязательно**\n\n1. **Подключите Git**\nПопросите агента\n\n————\n\nПишите, если что' },
+  };
+  const html = renderLesson(lesson, { author: { name: 'Илья', avatar: 'author.webp' } }, BASE);
+  assert.equal((html.match(/class="bubble"/g) || []).length, 2);
+  assert.equal((html.match(/bubble__author/g) || []).length, 1);
+  assert.ok(html.includes(`<img src="${BASE}files/author.webp"`));
+  assert.ok(html.includes('<h5 class="bubble__title">✅ Обязательно</h5>'));
+  assert.ok(html.includes('<span class="steps__n">1</span>'));
+  assert.ok(html.includes('<p><strong>Подключите Git</strong></p>'));
+  assert.ok(html.includes('<p class="steps__more">Попросите агента</p>'));
+});
+
+test('renderLesson: without an author photo the chat shows the first letter of the name', () => {
+  const html = renderLesson({ n: 1, title: 'Старт', homework: { text: 'Сделай' } }, { author: { name: 'анна' } }, BASE);
+  assert.ok(/class="chat__avatar"[^>]*>А</.test(html));
+  assert.ok(html.includes('<p class="bubble__author">анна</p>'));
+});
+
+test('renderLesson: a text file downloads, a clip plays in place, a bad material is skipped', () => {
+  const html = renderLesson({
+    n: 1,
+    title: 'Первый',
+    materials: [
+      { type: 'text', title: 'Расшифровка', file: 'lesson-1-transcript.md' },
+      { type: 'clip', title: 'Выжимка', file: 'lesson-1-recap.mp4' },
+      { type: 'link', title: 'Плохая', url: 'javascript:alert(1)' },
+    ],
+  }, {}, BASE);
+  assert.ok(html.includes('download="lesson-1-transcript.md"'));
+  assert.ok(html.includes(`<video controls preload="metadata" src="${BASE}files/lesson-1-recap.mp4">`));
+  assert.ok(!html.includes('Плохая'));
+  assert.ok(html.includes('домашки нет'));
+});
+
+test('renderLesson: nothing in the data can inject markup', () => {
+  const html = renderLesson({
+    n: 1,
+    title: '<script>x</script>',
+    points: ['<img src=x>'],
+    homework: { text: 'ок', due: '<b>завтра</b>' },
+  }, { weeks: ['<i>Неделя</i>'] }, BASE);
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('<img'));
+  assert.ok(!html.includes('<b>'));
+  assert.ok(!html.includes('<i>'));
+});
+
+const race = {
+  startDate: '2026-12-01',
+  endDate: '2026-12-25',
+  students: [
+    { id: 'ann', name: 'Аня · ann_nick', avatar: 'Avatar Female 1.webp' },
+    { id: 'bob', name: 'Боб', avatar: '../../etc/passwd' },
+    { id: 'dan', name: '<b>Дан</b>', avatar: 'Avatar Male 1.webp', dropped: true },
+  ],
+  weeks: [
+    { week: 1, sections: [{ tasks: [{ id: 'a', points: 20 }] }] },
+    { week: 2, sections: [{ tasks: [{ id: 'b', points: 20 }] }] },
+  ],
+  checkins: { ann: ['a', 'b'], dan: ['a'] },
+};
+
+test('renderRace: lanes from the leader down, markers carry what the hunter reads', () => {
+  const html = renderRace(race, new Date('2026-12-20T12:00:00'));
+  assert.equal((html.match(/class="race__lane"/g) || []).length, 3);
+  assert.ok(html.indexOf('Аня') < html.indexOf('Боб'));
+  assert.ok(html.includes('data-state="victory" data-progress="100.00" style="--pos: 100.00%; --i: 0"'));
+  assert.ok(html.includes('state-bitten'));
+  assert.ok(html.includes('<span class="race__nick">ann_nick</span>'));
+  assert.ok(html.includes('<span class="race__pts">50/50</span>'));
+  assert.ok(html.includes('class="dragon-rig"') && html.includes('class="head-aim"') && html.includes('class="eye"'));
+  assert.ok(html.includes('--weeks: 2'));
+});
+
+test('renderRace: only the leader wears the crown and hangs the name to the left near the finish', () => {
+  const html = renderRace(race, new Date('2026-12-20T12:00:00'));
+  assert.equal((html.match(/race__crown/g) || []).length, 1);
+  assert.ok(/state-victory is-leader is-flipped/.test(html));
+});
+
+test('renderRace: an odd avatar name gives a letter, a dropped student has no name on the track', () => {
+  const html = renderRace(race, new Date('2026-12-20T12:00:00'));
+  assert.ok(html.includes('src="./assets/avatars/Avatar%20Female%201.webp"'));
+  assert.ok(!html.includes('passwd'));
+  assert.ok(/<span class="avatar">Б<\/span>/.test(html));
+  assert.ok(!html.includes('<b>'));
+  assert.ok(html.includes('&lt;b&gt;Дан&lt;/b&gt;, выбыл'));
+});
+
+test('renderRace: the dragon stands at the start before the cohort begins', () => {
+  assert.ok(renderRace(race, new Date('2026-11-20T12:00:00')).includes('--dragon: 0.00%'));
+});
+
+test('renderDragon: every part of the rig has its layer file and its rule in the generated css', () => {
+  const html = renderDragon();
+  const parts = [...html.matchAll(/class="part ([\w-]+)"/g)].map(match => match[1]);
+  assert.deepEqual(parts, ['tail', 'leg-far', 'leg-near', 'arm', 'body', 'wing', 'head', 'eyelid', 'flame']);
+  const root = path.join(__dirname, '..');
+  const css = fs.readFileSync(path.join(root, 'css', 'hub-dragon-rig.css'), 'utf8');
+  for (const part of parts) {
+    assert.ok(fs.existsSync(path.join(root, 'assets', 'hub', 'dragon', `${part}.webp`)), `no layer file: ${part}`);
+    assert.ok(css.includes(`.part.${part} {`), `no rule: ${part}`);
+  }
+});
+
+test('renderDragon: the eye, the eyelid and the flame ride on the head the hunter turns', () => {
+  const head = /class="head-aim"><div class="head-idle">([\s\S]*?)<\/div><\/div>\s*<\/div>\s*$/.exec(renderDragon());
+  assert.ok(head);
+  for (const name of ['class="part head"', 'class="part eyelid"', 'class="eye"', 'class="part flame"']) {
+    assert.ok(head[1].includes(name), name);
+  }
+});
+
+test('renderUseful: nothing to show — no section at all', () => {
+  assert.equal(renderUseful([], BASE), '');
+  assert.equal(renderUseful([{ title: 'x', url: 'ftp://nope' }], BASE), '');
+  assert.ok(renderUseful([{ title: 'Статья', url: 'https://habr.com/' }], BASE).includes('id="useful"'));
+});
+
+test('renderUseful: a card with a picture shows it as a cover, an odd file name is ignored', () => {
+  const html = renderUseful([
+    { kind: 'Статья · Хабр', title: 'С обложкой', url: 'https://habr.com/ru/articles/1/', image: 'article-1.webp' },
+    { title: 'Без обложки', url: 'https://habr.com/ru/articles/2/' },
+    { title: 'Чужой путь', url: 'https://habr.com/ru/articles/3/', image: '../hub.json' },
+  ], BASE);
+  assert.equal((html.match(/class="card card--pic"/g) || []).length, 1);
+  assert.ok(html.includes(`<span class="card__pic"><img src="${BASE}files/article-1.webp"`));
+  assert.ok(!html.includes('hub.json'));
+});

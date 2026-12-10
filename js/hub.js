@@ -1,0 +1,827 @@
+/**
+ * Hub (hub.html): recordings, materials and homework of the cohort
+ *
+ * The hub is private. Its data lives in the bucket at live/hub/<key>/hub.json
+ * (files next to it, in files/), and the key arrives in the link: ?k=<key>.
+ * Without a working key the page shows nothing but a note. A key that worked
+ * is remembered in localStorage and removed from the address bar, so it never
+ * shows on a shared screen. The data is written by tools/hub/hub.py.
+ *
+ * Lessons are tabs: exactly one is selected, a lesson that has nothing to
+ * show yet is locked. The tab you were on is remembered. Homework reads as
+ * a chat: messages from the teacher, the student's move beside them.
+ *
+ * The dragon race is drawn here in the site's own style from the same live
+ * data as the dashboard (live/data.json); the math is js/race.js. The dragon
+ * is a cutout rig (layers and pivots: tools/hub/dragon_cut.py, motion:
+ * css/hub.css); its shots come from the hunter in js/dragon.js.
+ *
+ * Pure helpers are covered by tests/hub.test.js; the browser gets window.Hub.
+ */
+(function (root) {
+  const KEY_RE = /^[A-Za-z0-9]{16,64}$/;
+  const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  const URL_RE = /^https?:\/\/[^\s"'<>]+$/;
+  const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const STORE_KEY = 'hub-key';
+  const STORE_LESSON = 'hub-lesson';
+
+  // The race: live data first, the repo copy if the bucket has none
+  const RACE_URLS = ['./live/data.json', './data/cohort-1.json'];
+  const AVATAR_PATH = './assets/avatars/';
+  const AVATAR_RE = /^[\w .()-]+\.(?:webp|png|jpe?g)$/i;
+  // From this position (%) the name hangs left of the avatar, so it never runs past the finish
+  const NAME_FLIP_AT = 55;
+  // The run from the start line takes this long; the dragon holds fire until it ends
+  const INTRO_MS = 2600;
+  const STATE_NOTES = {
+    fresh: 'впереди дракона',
+    stressed: 'дракон близко',
+    bitten: 'дракон догнал',
+    victory: 'на финише',
+    dropped: 'выбыл',
+  };
+
+  const Race = typeof module !== 'undefined' && module.exports ? require('./race.js') : root.Race;
+
+  const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  const WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+  const WEEKDAYS_SHORT = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+
+  // Outline icons, 24×24, stroke = currentColor (design system §9)
+  const ICONS = {
+    play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/>',
+    slides: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+    text: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+    link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+    out: '<path d="M7 17L17 7M8 7h9v9"/>',
+    down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    crown: '<path d="M4 19h16M5 15L3.5 7l5 3.5L12 5l3.5 5.5 5-3.5L19 15z"/>',
+    flag: '<path d="M6 21V4M6 4h11l-2.5 4 2.5 4H6"/>',
+  };
+
+  // Material type → icon of its tile; "clip" is an inline player, not a tile
+  const MATERIAL_ICONS = { video: 'play', slides: 'slides', pdf: 'file', text: 'text', link: 'link' };
+
+  const EXTERNAL = 'target="_blank" rel="noopener noreferrer"';
+
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function icon(name, extra) {
+    return `<svg class="ico${extra ? ` ${extra}` : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" `
+      + `stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  }
+
+  /** Keys worth trying: the one from the link first, then the remembered one */
+  function keyCandidates(fromLink, stored) {
+    const valid = [fromLink, stored].filter(k => typeof k === 'string' && KEY_RE.test(k));
+    return [...new Set(valid)];
+  }
+
+  /** "2026-12-08" → "8 декабря" (short: "8 дек") */
+  function formatDate(iso, short) {
+    const m = ISO_RE.exec(iso || '');
+    const month = m && (short ? MONTHS_SHORT : MONTHS)[Number(m[2]) - 1];
+    return month ? `${Number(m[3])} ${month}` : '';
+  }
+
+  /** "2026-12-08" → "вторник" (short: "Вт"); counted in UTC, so no timezone shifts the day */
+  function weekday(iso, short) {
+    const m = ISO_RE.exec(iso || '');
+    if (!m) return '';
+    const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+    return (short ? WEEKDAYS_SHORT : WEEKDAYS)[day];
+  }
+
+  /** A lesson is open once it has anything to show; until then its tab is locked */
+  function isOpen(lesson) {
+    return (lesson.materials || []).length > 0 || (lesson.extras || []).length > 0 || Boolean(lesson.homework);
+  }
+
+  /**
+   * The tab selected on arrival: the first wanted lesson that is open
+   * (the one from the link, then the one remembered), otherwise the first open one
+   */
+  function pickLesson(lessons, wanted) {
+    const open = lessons.filter(isOpen);
+    const asked = (wanted || []).filter(n => n !== null && n !== undefined && n !== '');
+    const hit = asked.map(n => open.find(l => Number(l.n) === Number(n))).find(Boolean);
+    const lesson = hit || open[0];
+    return lesson ? Number(lesson.n) : null;
+  }
+
+  /** The upcoming call: the first lesson without materials dated today or later */
+  function nextLesson(lessons, today) {
+    const lesson = lessons.find(l => !isOpen(l) && l.date >= today);
+    return lesson ? lesson.n : null;
+  }
+
+  /** Where a material leads: a file of the hub or an external http(s) link */
+  function materialHref(material, base) {
+    if (material.file) return FILE_RE.test(material.file) ? `${base}files/${material.file}` : null;
+    return URL_RE.test(material.url || '') ? material.url : null;
+  }
+
+  const RULE_RE = /^[—–-]{3,}$/;
+  const STEP_RE = /^(\*\*)?(\d{1,2})[.)]\s+(.+)$/;
+  const BULLET_RE = /^[-•]\s+(.+)$/;
+  const HEADING_RE = /^\*\*([^*]{1,80})\*\*$/;
+
+  /**
+   * Homework text → messages of a chat, each a list of blocks:
+   *   { type: 'heading', text }            a paragraph that is one bold line
+   *   { type: 'steps', items: [{ n, lead, body }] }   lines that start with "1."
+   *   { type: 'bullets', items }           lines that start with "- "
+   *   { type: 'text', lines }              everything else
+   * A line of dashes or a heading starts a new message; so does plain text
+   * that follows a list under a heading — that is already the next thought.
+   */
+  function parseHomework(source) {
+    const text = String(source).replace(/\u0000/g, '').replace(/\r\n?/g, '\n')
+      // a line of dashes stands alone, even when it is glued to the paragraph above
+      .replace(/^[ \t]*[—–-]{3,}[ \t]*$/gm, '\n\n———\n\n');
+    const messages = [];
+    let message = null;
+    const open = () => { message = []; messages.push(message); };
+
+    const add = block => {
+      if (!message) open();
+      let last = message[message.length - 1];
+      const afterList = last && (last.type === 'steps' || last.type === 'bullets');
+      if (block.type === 'text' && afterList && message[0].type === 'heading') {
+        open();
+        last = null;
+      }
+      // steps split by blank lines are still one list
+      if (last && last.type === block.type && block.type !== 'text') last.items.push(...block.items);
+      else message.push(block);
+    };
+
+    text.split(/\n{2,}/).forEach(paragraph => {
+      const lines = paragraph.split('\n').map(line => line.trim()).filter(Boolean);
+      if (!lines.length) return;
+      if (lines.length === 1 && RULE_RE.test(lines[0])) {
+        message = null;
+        return;
+      }
+      if (lines.length === 1 && HEADING_RE.test(lines[0]) && !STEP_RE.test(lines[0])) {
+        open();
+        message.push({ type: 'heading', text: HEADING_RE.exec(lines[0])[1].trim() });
+        return;
+      }
+      const blocks = [];
+      lines.forEach(line => {
+        const last = blocks[blocks.length - 1];
+        const step = STEP_RE.exec(line);
+        const bullet = BULLET_RE.exec(line);
+        if (step) {
+          // "**7. Title**" keeps its bold, the number moves to the badge
+          const item = { n: Number(step[2]), lead: (step[1] || '') + step[3], body: [] };
+          if (last && last.type === 'steps') last.items.push(item);
+          else blocks.push({ type: 'steps', items: [item] });
+        } else if (bullet) {
+          if (last && last.type === 'bullets') last.items.push(bullet[1]);
+          else blocks.push({ type: 'bullets', items: [bullet[1]] });
+        } else if (last && last.type === 'steps') last.items[last.items.length - 1].body.push(line);
+        else if (last && last.type === 'bullets') last.items[last.items.length - 1] += `\n${line}`;
+        else if (last && last.type === 'text') last.lines.push(line);
+        else blocks.push({ type: 'text', lines: [line] });
+      });
+      blocks.forEach(add);
+    });
+    return messages.filter(blocks => blocks.length);
+  }
+
+  function renderBlock(block) {
+    if (block.type === 'heading') return `<h5 class="bubble__title">${renderInline(block.text)}</h5>`;
+    if (block.type === 'steps') {
+      return `<ol class="steps">${block.items.map(item => `
+        <li value="${item.n}">
+          <span class="steps__n">${item.n}</span>
+          <div class="steps__body">
+            <p>${renderInline(item.lead)}</p>
+            ${item.body.length ? `<p class="steps__more">${renderInline(item.body.join('\n'))}</p>` : ''}
+          </div>
+        </li>`).join('')}</ol>`;
+    }
+    if (block.type === 'bullets') {
+      return `<ul class="bullets">${block.items.map(item => `<li>${renderInline(item)}</li>`).join('')}</ul>`;
+    }
+    return `<p>${renderInline(block.lines.join('\n'))}</p>`;
+  }
+
+  /**
+   * Telegram-flavoured markdown inside one block → HTML: **bold**, __italic__,
+   * `code`, [label](url), bare links, a line break. Everything is escaped
+   * first; only http(s) links become anchors.
+   */
+  function renderInline(text) {
+    // Finished pieces wait in the stash, out of reach of the rules that follow:
+    // "__" inside a link address must not turn into italics
+    const stash = [];
+    const keep = html => `\u0000${stash.push(html) - 1}\u0000`;
+    const anchor = url => `<a href="${url}" ${EXTERNAL}>`;
+
+    let html = esc(text);
+    html = html.replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${code}</code>`));
+    html = html.replace(
+      /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<]+/g,
+      (match, label, url) => {
+        if (url) return `${keep(anchor(url))}${label}${keep('</a>')}`;
+        // Sentence punctuation right after a bare link is not part of it
+        const tail = (/(?:[.,;:!?)]|&quot;|&#039;)+$/.exec(match) || [''])[0];
+        const bare = tail ? match.slice(0, -tail.length) : match;
+        return keep(`${anchor(bare)}${bare}</a>`) + tail;
+      }
+    );
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/__([^_\n]+)__/g, '<em>$1</em>');
+    html = html.replace(/\n/g, '<br>');
+    return html.replace(/\u0000(\d+)\u0000/g, (_, i) => stash[Number(i)]);
+  }
+
+  /** What the "copy for the agent" button puts on the clipboard */
+  function homeworkText(lesson) {
+    const hw = lesson.homework;
+    const head = `Домашка к уроку ${lesson.n}: ${lesson.title}`;
+    return [head, hw.due ? `Срок: ${hw.due}` : '', hw.text].filter(Boolean).join('\n\n');
+  }
+
+  // ---- Markup ----
+
+  function renderHero(hub, next) {
+    const links = hub.links || {};
+    const quick = [['playlist', 'Плейлист записей'], ['chat', 'Чат потока']]
+      .filter(([name]) => URL_RE.test(links[name] || ''))
+      .map(([name, title]) => `<a class="text-btn" href="${esc(links[name])}" ${EXTERNAL}>${title} ${icon('out')}</a>`)
+      .join('');
+    const call = next ? `
+      <p class="next-card__label">Следующий созвон</p>
+      <p class="next-card__date">${weekday(next.date, true)}, ${formatDate(next.date)}</p>
+      ${hub.callTime ? `<p class="next-card__time">${esc(hub.callTime)}</p>` : ''}
+      <p class="next-card__topic">${esc(next.title)}</p>` : '';
+    const card = call || quick ? `
+      <aside class="next-card" aria-label="${next ? 'Следующий созвон' : 'Ссылки потока'}">
+        ${call}
+        ${quick ? `<div class="next-card__links">${quick}</div>` : ''}
+      </aside>` : '';
+
+    return `
+      <section class="hero">
+        <div class="container hero__grid">
+          <div>
+            <p class="eyebrow">AI Advanced${hub.cohort ? ` · ${esc(hub.cohort)}` : ''}</p>
+            <h1>Материалы потока</h1>
+            <p class="hero__lead">Записи созвонов, материалы к&nbsp;ним, домашки и&nbsp;гонка от&nbsp;дракона&nbsp;— всё по&nbsp;потоку в&nbsp;одном месте</p>
+          </div>
+          ${card}
+        </div>
+      </section>`;
+  }
+
+  /** One tab per lesson; a lesson that is not open yet is a disabled tab under a lock */
+  function renderTabs(lessons, selected) {
+    const tabs = lessons.map(lesson => {
+      const n = Number(lesson.n);
+      const date = formatDate(lesson.date, true);
+      if (!isOpen(lesson)) {
+        const when = formatDate(lesson.date);
+        return `
+          <button class="tab" type="button" role="tab" id="tab-${n}" aria-selected="false" disabled
+            title="Откроется после созвона${when ? ` ${when}` : ''}">
+            <span class="tab__name">Урок ${n}</span>
+            <span class="tab__date">${icon('lock')}${date}</span>
+          </button>`;
+      }
+      const on = n === Number(selected);
+      return `
+        <button class="tab" type="button" role="tab" id="tab-${n}" data-lesson="${n}"
+          aria-selected="${on}" aria-controls="lesson-panel" tabindex="${on ? 0 : -1}">
+          <span class="tab__name">Урок ${n}</span>
+          <span class="tab__date">${date}</span>
+        </button>`;
+    });
+    return `<div class="tabs" role="tablist" aria-label="Уроки потока">${tabs.join('')}</div>`;
+  }
+
+  function renderMaterial(material, base) {
+    const href = materialHref(material, base);
+    if (!href) return '';
+
+    if (material.type === 'clip') {
+      return `
+        <figure class="clip">
+          <video controls preload="metadata" src="${esc(href)}"></video>
+          <figcaption><strong>${esc(material.title)}</strong>${material.note ? esc(material.note) : ''}</figcaption>
+        </figure>`;
+    }
+
+    // A text file is taken along to the agent, the rest opens in a new tab
+    const download = Boolean(material.file) && material.type === 'text';
+    return `
+      <a class="mat" href="${esc(href)}" ${download ? `download="${esc(material.file)}"` : EXTERNAL}>
+        <span class="mat__icon">${icon(MATERIAL_ICONS[material.type] || 'link')}</span>
+        <span class="mat__text">
+          <span class="mat__title">${esc(material.title)}</span>
+          ${material.note ? `<span class="mat__note">${esc(material.note)}</span>` : ''}
+        </span>
+        ${icon(download ? 'down' : 'out', 'mat__go')}
+      </a>`;
+  }
+
+  /** A picture that lives with the hub's files: the frame of an extra, the cover of an article */
+  function renderPicture(item, base, className) {
+    const src = item.image ? materialHref({ file: item.image }, base) : null;
+    return src ? `<span class="${className}"><img src="${esc(src)}" alt="" loading="lazy"></span>` : '';
+  }
+
+  /** Extras of a lesson: things worth a try besides the homework — a trainer, a demo; each with a frame */
+  function renderExtras(lesson, base) {
+    const cards = (lesson.extras || []).filter(extra => URL_RE.test(extra.url || '')).map(extra => {
+      const picture = renderPicture(extra, base, 'extra__pic');
+      return `
+        <a class="extra${picture ? '' : ' extra--plain'}" href="${esc(extra.url)}" ${EXTERNAL}>
+          ${picture}
+          <span class="extra__text">
+            ${extra.kind ? `<span class="kind-label">${esc(extra.kind)}</span>` : ''}
+            <span class="extra__title">${esc(extra.title)}</span>
+            ${extra.note ? `<span class="extra__note">${esc(extra.note)}</span>` : ''}
+            <span class="extra__go">Открыть ${icon('out')}</span>
+          </span>
+        </a>`;
+    });
+    if (!cards.length) return '';
+    return `
+      <section class="block">
+        <h4 class="block__title">Полезное к&nbsp;уроку</h4>
+        <div class="extras">${cards.join('')}</div>
+      </section>`;
+  }
+
+  /** Homework as a chat: the teacher's messages on the left, the student's move on the right */
+  function renderHomework(lesson, hub, base) {
+    const hw = lesson.homework;
+    if (!hw) {
+      return `
+        <section class="block">
+          <h4 class="block__title">Домашка</h4>
+          <p class="chat__none">К&nbsp;этому уроку домашки нет</p>
+        </section>`;
+    }
+    const n = Number(lesson.n);
+    const author = (hub && hub.author) || {};
+    const name = String(author.name || 'Илья').trim();
+    const photo = author.avatar ? materialHref({ file: author.avatar }, base) : null;
+    const face = photo
+      ? `<img src="${esc(photo)}" alt="" width="44" height="44">`
+      : esc(name.charAt(0).toUpperCase());
+    const bubbles = parseHomework(hw.text || '').map((blocks, index) => `
+      <div class="bubble">
+        ${index === 0 ? `<p class="bubble__author">${esc(name)}</p>` : ''}
+        ${blocks.map(renderBlock).join('')}
+      </div>`).join('');
+    const submit = URL_RE.test(hw.submit || '')
+      ? `<a class="btn btn--primary" href="${esc(hw.submit)}" ${EXTERNAL}>Сдать в&nbsp;чате</a>`
+      : '';
+    return `
+      <section class="block" aria-label="Домашка к уроку ${n}">
+        <div class="block__head">
+          <h4 class="block__title">Домашка</h4>
+          ${hw.due ? `<span class="pill">${esc(hw.due)}</span>` : ''}
+        </div>
+        <div class="chat">
+          <div class="chat__thread">
+            <span class="chat__avatar" aria-hidden="true">${face}</span>
+            <div class="chat__messages">${bubbles}</div>
+          </div>
+          <div class="chat__reply">
+            <p class="chat__label">Твой ход</p>
+            ${submit}
+            <button class="btn btn--secondary" type="button" data-copy-hw="${n}">Скопировать для агента</button>
+            <p class="chat__hint">Задание копируется текстом: отдай его агенту вместе с&nbsp;расшифровкой созвона</p>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  /** The panel of the selected tab, top to bottom: what the lesson is, materials, a recap, extras, homework */
+  function renderLesson(lesson, hub, base) {
+    const n = Number(lesson.n);
+    const week = Number(lesson.week) || 0;
+    const weekName = week ? ((hub && hub.weeks) || [])[week - 1] : '';
+    const eyebrow = [`Урок ${n}`, week ? `Неделя ${week}` : '', weekName].filter(Boolean).map(esc).join(' · ');
+    const when = [formatDate(lesson.date), weekday(lesson.date)].filter(Boolean).join(', ');
+
+    const materials = lesson.materials || [];
+    const tiles = materials.filter(m => m.type !== 'clip').map(m => renderMaterial(m, base)).join('');
+    const clips = materials.filter(m => m.type === 'clip').map(m => renderMaterial(m, base)).join('');
+    const points = (lesson.points || []).map(p => `<li>${esc(p)}</li>`).join('');
+
+    return `
+      <header class="lesson__head">
+        <div>
+          <p class="eyebrow">${eyebrow}</p>
+          <h3 class="lesson__title">${esc(lesson.title)}</h3>
+        </div>
+        ${when ? `<span class="pill">${when}</span>` : ''}
+      </header>
+      ${tiles ? `
+      <section class="block">
+        <h4 class="block__title">Материалы</h4>
+        <div class="mats">${tiles}</div>
+      </section>` : ''}
+      ${points || clips ? `
+      <section class="block">
+        <h4 class="block__title">Коротко об&nbsp;уроке</h4>
+        <div class="brief${points && clips ? '' : ' brief--solo'}">
+          ${points ? `<ul class="list">${points}</ul>` : ''}
+          ${clips ? `<div class="brief__clips">${clips}</div>` : ''}
+        </div>
+      </section>` : ''}
+      ${renderExtras(lesson, base)}
+      ${renderHomework(lesson, hub, base)}`;
+  }
+
+  function renderLessons(hub, lessons, selected, base) {
+    const lesson = lessons.find(l => Number(l.n) === Number(selected));
+    const panel = lesson
+      ? renderLesson(lesson, hub, base)
+      : '<p class="lesson__empty">Материалы появятся здесь после первого созвона</p>';
+    return `
+      <section class="section section--first" id="lessons">
+        <div class="container">
+          <h2 class="sr-only">Уроки</h2>
+          ${renderTabs(lessons, selected)}
+          <div class="lesson" id="lesson-panel" role="tabpanel"${lesson ? ` aria-labelledby="tab-${Number(selected)}"` : ''}>
+            ${panel}
+          </div>
+        </div>
+      </section>`;
+  }
+
+  function renderProgress() {
+    return `
+      <section class="section" id="progress">
+        <div class="container">
+          <div class="section__head">
+            <p class="eyebrow">Прогресс</p>
+            <h2 class="section-title">Гонка от&nbsp;дракона</h2>
+            <p class="section-lead">Дракон бежит по&nbsp;календарю потока, ты&nbsp;— по&nbsp;сделанным заданиям. Отстал&nbsp;— он&nbsp;догоняет</p>
+          </div>
+          <div class="race" id="race" aria-busy="true"><p class="race__note">Собираю трек…</p></div>
+          <p class="race__more"><a class="text-btn" href="./" ${EXTERNAL}>Таблица чекинов по&nbsp;заданиям ${icon('out')}</a></p>
+        </div>
+      </section>`;
+  }
+
+  /** One runner: the avatar sits at the student's position, the name hangs beside it */
+  function renderRunner(row, index, max) {
+    const { student, points, position, state, leader } = row;
+    const [first, nick] = String(student.name || '').split(' · ');
+    const dropped = state === 'dropped';
+    const face = AVATAR_RE.test(student.avatar || '')
+      ? `<img src="${AVATAR_PATH}${encodeURIComponent(student.avatar)}" alt="" loading="lazy">`
+      : esc(first.trim().charAt(0).toUpperCase());
+    const who = dropped ? `<span class="sr-only">${esc(first)}, ${STATE_NOTES.dropped}</span>` : `
+        <span class="race__who">
+          <span class="race__name">${esc(first)}${nick ? ` <span class="race__nick">${esc(nick)}</span>` : ''}</span>
+          <span class="race__pts">${points}/${max}</span>
+          <span class="sr-only">, ${STATE_NOTES[state]}</span>
+        </span>`;
+    return `
+      <li class="race__lane">
+        <div class="student-marker state-${state}${leader ? ' is-leader' : ''}${position >= NAME_FLIP_AT ? ' is-flipped' : ''}"
+             data-state="${state}" data-progress="${position.toFixed(2)}" style="--pos: ${position.toFixed(2)}%; --i: ${index}">
+          <span class="race__face">
+            <span class="avatar">${face}</span>
+            ${leader ? `<span class="race__crown">${icon('crown')}</span>` : ''}
+          </span>${who}
+        </div>
+      </li>`;
+  }
+
+  /**
+   * The dragon: a cutout rig. Paint order is the layer order in
+   * tools/hub/dragon_cut.py. The hunter (js/dragon.js) turns .head-aim and
+   * shoots from .eye, so the flame and the eyelid ride on the head.
+   */
+  function renderDragon() {
+    return `
+            <div class="dragon-rig" role="img" aria-label="Дракон">
+              <div class="part tail"></div>
+              <div class="part leg-far"></div>
+              <div class="part leg-near"></div>
+              <div class="part arm"></div>
+              <div class="part body"></div>
+              <div class="part wing"></div>
+              <div class="head-aim"><div class="head-idle">
+                <div class="part head"></div>
+                <div class="part eyelid"></div>
+                <span class="eye"></span>
+                <div class="part flame"></div>
+              </div></div>
+            </div>`;
+  }
+
+  /**
+   * The race: lanes of students from the leader down, the dragon's front by
+   * the calendar. Class names of the markers and of the rig are the ones the
+   * hunter (js/dragon.js) looks for.
+   */
+  function renderRace(data, now) {
+    const rows = Race.standings(data, now);
+    const max = Race.maxPoints(data);
+    const dragon = Race.dragonPosition(data, now);
+    const weeks = (data.weeks || []).map(week => `<span>Неделя ${Number(week.week)}</span>`).join('');
+    return `
+      <div class="race__weeks" aria-hidden="true">${weeks}</div>
+      <div class="race__field">
+        <div class="race__track" style="--dragon: ${dragon.toFixed(2)}%; --weeks: ${Math.max(1, (data.weeks || []).length)}">
+          <div class="race__heat"></div>
+          <div class="race__front"><span class="race__tag">дракон</span></div>
+          <div class="race__finish"><span class="race__tag">${icon('flag')}финиш</span></div>
+          <ol class="race__lanes">${rows.map((row, index) => renderRunner(row, index, max)).join('')}</ol>
+          <div class="race__dragon">${renderDragon()}
+          </div>
+        </div>
+      </div>
+      <ul class="race__legend">
+        <li class="state-fresh">${STATE_NOTES.fresh}</li>
+        <li class="state-stressed">${STATE_NOTES.stressed}</li>
+        <li class="state-bitten">${STATE_NOTES.bitten}</li>
+      </ul>`;
+  }
+
+  /** Useful: cards with a cover when the hub has a picture for them, plain text cards otherwise */
+  function renderUseful(useful, base) {
+    const cards = (useful || []).filter(u => URL_RE.test(u.url || '')).map(u => {
+      const picture = renderPicture(u, base, 'card__pic');
+      return `
+      <a class="card${picture ? ' card--pic' : ''}" href="${esc(u.url)}" ${EXTERNAL}>
+        ${picture}
+        <span class="card__body">
+          <span class="card__top">
+            <span class="kind-label">${esc(u.kind || 'Ссылка')}</span>
+            ${icon('out', 'card__go')}
+          </span>
+          <h3 class="card__title">${esc(u.title)}</h3>
+          ${u.note ? `<p class="card__note">${esc(u.note)}</p>` : ''}
+        </span>
+      </a>`;
+    });
+    if (!cards.length) return '';
+    return `
+      <section class="section" id="useful">
+        <div class="container">
+          <div class="section__head">
+            <p class="eyebrow">Полезное</p>
+            <h2 class="section-title">Что почитать</h2>
+          </div>
+          <div class="cards">${cards.join('')}</div>
+        </div>
+      </section>`;
+  }
+
+  function renderGate() {
+    return `
+      <section class="gate">
+        <div class="container">
+          <div class="gate__card">
+            <h1>Страница для учеников потока</h1>
+            <p>Материалы открываются по&nbsp;ссылке из&nbsp;чата потока. Если ссылка была, но&nbsp;перестала работать&nbsp;— возьми свежую там&nbsp;же</p>
+            <a class="btn btn--secondary btn--sm" href="./">Посмотреть гонку от&nbsp;дракона</a>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  // ---- Browser only below ----
+
+  /** Today as YYYY-MM-DD; ?now=YYYY-MM-DD previews another day, as on the dashboard */
+  function todayIso(params) {
+    const preview = params.get('now');
+    if (ISO_RE.test(preview || '')) return preview;
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+
+  /** "Now" for the dragon clock; ?now=YYYY-MM-DD previews another day, as on the dashboard */
+  function raceNow(params) {
+    const preview = params.get('now');
+    return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00`) : new Date();
+  }
+
+  async function loadRace() {
+    for (const url of RACE_URLS) {
+      try {
+        const response = await fetch(url, { cache: 'no-cache' });
+        if (!response.ok) continue;
+        const data = await response.json();
+        if (Array.isArray(data.students) && Array.isArray(data.weeks)) return data;
+      } catch (error) {
+        console.error('Race data failed to load:', error);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Everyone waits at the start line until the race scrolls into view, then
+   * runs to today's positions — the dragon at a faster beat; after that it
+   * may shoot. Less motion asked for — positions are final at once, the
+   * dragon stands still and holds fire.
+   */
+  async function mountRace(race, params) {
+    const data = await loadRace();
+    race.removeAttribute('aria-busy');
+    if (!data) {
+      race.innerHTML = '<p class="race__note">Трек сейчас не загрузился — попробуй обновить страницу</p>';
+      return;
+    }
+    const moving = 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    race.classList.toggle('is-waiting', moving);
+    race.innerHTML = renderRace(data, raceNow(params));
+    if (!moving) return;
+
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      race.classList.replace('is-waiting', 'is-running');
+      setTimeout(() => {
+        race.classList.remove('is-running');
+        if (!root.DragonRig) return;
+        root.hunter = root.DragonRig.createHunter(race.querySelector('.race__track'));
+        root.hunter.start();
+      }, INTRO_MS);
+    }, { threshold: 0.3 });
+    observer.observe(race);
+  }
+
+  /** #lesson-3 in the address → "3" */
+  function linkedLesson() {
+    const match = /^#lesson-(\d+)$/.exec(location.hash);
+    return match ? match[1] : null;
+  }
+
+  function mount(main, hub, base, params) {
+    const lessons = (hub.lessons || []).slice().sort((a, b) => a.n - b.n);
+    const byNumber = n => lessons.find(l => Number(l.n) === Number(n));
+    const next = nextLesson(lessons, todayIso(params));
+
+    // The lesson from the link wins, then the tab the student was on last time
+    const linked = linkedLesson();
+    const selected = pickLesson(lessons, [linked, readStored(STORE_LESSON)]);
+
+    main.innerHTML = renderHero(hub, byNumber(next))
+      + renderLessons(hub, lessons, selected, base)
+      + renderProgress()
+      + renderUseful(hub.useful, base);
+
+    const section = main.querySelector('#lessons');
+    const panel = main.querySelector('#lesson-panel');
+    const tabs = [...main.querySelectorAll('.tab[data-lesson]')];
+
+    const select = n => {
+      const lesson = byNumber(n);
+      if (!lesson || !isOpen(lesson)) return false;
+      tabs.forEach(tab => {
+        const on = Number(tab.dataset.lesson) === Number(lesson.n);
+        tab.setAttribute('aria-selected', String(on));
+        tab.tabIndex = on ? 0 : -1;
+      });
+      panel.innerHTML = renderLesson(lesson, hub, base);
+      panel.setAttribute('aria-labelledby', `tab-${Number(lesson.n)}`);
+      writeStored(STORE_LESSON, String(Number(lesson.n)));
+      return true;
+    };
+
+    // A tab the student picked also goes to the address, so the link to a lesson can be copied
+    const choose = tab => {
+      if (tab.getAttribute('aria-selected') === 'true') return;
+      if (select(tab.dataset.lesson)) {
+        history.replaceState(null, '', `${location.pathname}${location.search}#lesson-${Number(tab.dataset.lesson)}`);
+      }
+    };
+
+    main.addEventListener('click', event => {
+      const tab = event.target.closest('.tab[data-lesson]');
+      if (tab) {
+        choose(tab);
+        return;
+      }
+      const copy = event.target.closest('[data-copy-hw]');
+      if (copy) copyHomework(copy, byNumber(copy.dataset.copyHw));
+    });
+
+    // Arrow keys walk the open tabs, as in any tab list
+    main.querySelector('.tabs').addEventListener('keydown', event => {
+      const at = tabs.indexOf(document.activeElement);
+      if (at < 0) return;
+      const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      const tab = tabs[(to + tabs.length) % tabs.length];
+      tab.focus();
+      choose(tab);
+    });
+
+    window.addEventListener('hashchange', () => {
+      const n = linkedLesson();
+      if (n && select(n)) section.scrollIntoView();
+    });
+
+    if (selected) writeStored(STORE_LESSON, String(selected));
+    if (linked && Number(linked) === selected) section.scrollIntoView();
+
+    mountRace(main.querySelector('#race'), params);
+
+    const links = hub.links || {};
+    if (URL_RE.test(links.library || '')) document.getElementById('library-link').href = links.library;
+    document.getElementById('nav-useful').hidden = !main.querySelector('#useful');
+    document.getElementById('hub-nav').hidden = false;
+    document.getElementById('footer-meta').textContent = [
+      hub.cohort, hub.period, hub.updated ? `обновлено ${formatDate(hub.updated)}` : '',
+    ].filter(Boolean).join(' · ');
+    if (hub.cohort) document.title = `Материалы — ${hub.cohort} — AI Практикум`;
+  }
+
+  async function copyHomework(button, lesson) {
+    const label = button.textContent;
+    try {
+      await navigator.clipboard.writeText(homeworkText(lesson));
+      button.textContent = 'Скопировано';
+    } catch (error) {
+      button.textContent = 'Не вышло — выдели текст';
+    }
+    setTimeout(() => { button.textContent = label; }, 1800);
+  }
+
+  function readStored(name) {
+    try { return localStorage.getItem(name); } catch (error) { return null; }
+  }
+
+  function writeStored(name, value) {
+    try {
+      if (value) localStorage.setItem(name, value);
+      else localStorage.removeItem(name);
+    } catch (error) { /* private mode: the link itself still works */ }
+  }
+
+  /** The key leaves the address bar once it is remembered */
+  function hideKey(params) {
+    if (!params.has('k')) return;
+    const rest = new URLSearchParams(params);
+    rest.delete('k');
+    const query = rest.toString();
+    history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+  }
+
+  async function init() {
+    const main = document.getElementById('hub');
+    if (!main) return;
+    const params = new URLSearchParams(location.search);
+    const stored = readStored(STORE_KEY);
+
+    for (const key of keyCandidates(params.get('k'), stored)) {
+      const base = `./live/hub/${key}/`;
+      try {
+        const response = await fetch(`${base}hub.json`, { cache: 'no-cache' });
+        if (!response.ok) {
+          if (key === stored) writeStored(STORE_KEY, null);
+          continue;
+        }
+        const hub = await response.json();
+        writeStored(STORE_KEY, key);
+        hideKey(params);
+        mount(main, hub, base, params);
+        return;
+      } catch (error) {
+        console.error('Hub failed to load:', error);
+      }
+    }
+    main.innerHTML = renderGate();
+  }
+
+  const api = {
+    keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson,
+    materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
+    renderUseful,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else {
+    root.Hub = api;
+    document.addEventListener('DOMContentLoaded', init);
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

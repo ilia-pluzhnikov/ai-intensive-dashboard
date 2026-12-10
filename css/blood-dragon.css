@@ -140,6 +140,30 @@ header .subtitle {
   margin-top: 0.5rem;
 }
 
+/* Way back to the hub (hub.html), shown to those who have opened it on this device */
+.hub-link[hidden] {
+  display: none;
+}
+
+.hub-link {
+  display: inline-block;
+  margin-top: 1rem;
+  padding: 0.4rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  color: var(--neon-cyan);
+  text-decoration: none;
+  border: 1px solid rgba(0, 240, 255, 0.5);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.hub-link:hover,
+.hub-link:focus-visible {
+  background: rgba(0, 240, 255, 0.12);
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.4);
+  outline: none;
+}
+
 /* ===========================================
    PROGRESS BAR SECTION
    =========================================== */

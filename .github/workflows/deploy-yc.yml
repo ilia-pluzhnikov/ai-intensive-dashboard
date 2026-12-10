@@ -16,7 +16,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site/data
-          cp -r index.html admin-x-y-z.html css js assets _site/
+          cp -r index.html hub.html admin-x-y-z.html css js assets _site/
           cp data/cohort-1.json _site/data/
 
       # live/ is written by the save function (yandex/save-function) —

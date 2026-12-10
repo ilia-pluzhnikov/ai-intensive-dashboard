@@ -9,19 +9,12 @@ const FALLBACK_URL = './data/cohort-1.json';
 // Avatar path prefix
 const AVATAR_PATH = './assets/avatars/';
 
-// Dragon mechanics
-const DRAGON_EXPONENT = 1.5;
-const DRAGON_MAX = 90; // dragon reaches 90%, not 100% — rescue zone
-
 // Intro replay: everyone runs from the start line to today's positions
 const INTRO_MS = 2000;
 const INTRO_STAGGER_MS = 80;
 
 // From this position (%) the name hangs left of the avatar, so it never runs past the finish
 const NAME_FLIP_AT = 75;
-
-// Bonus points for all students (hotfix)
-const BONUS_POINTS = 10;
 
 let cohortData = null;
 let hunter = null;
@@ -80,41 +73,12 @@ function renderRichText(str) {
   return safe;
 }
 
-/**
- * Get all tasks from nested weeks structure
- */
-function getAllTasks() {
-  const tasks = [];
-  cohortData.weeks.forEach(week => {
-    week.sections.forEach(section => {
-      section.tasks.forEach(task => {
-        tasks.push({ ...task, week: week.week });
-      });
-    });
-  });
-  return tasks;
-}
-
-/**
- * Calculate total points for a student
- */
-function getStudentPoints(studentId) {
-  const checkins = cohortData.checkins[studentId] || [];
-  const allTasks = getAllTasks();
-  const taskPoints = allTasks
-    .filter(task => checkins.includes(task.id))
-    .reduce((sum, task) => sum + task.points, 0);
-  return taskPoints + BONUS_POINTS;
-}
-
-/**
- * Get max possible points
- */
-function getMaxPoints() {
-  return getAllTasks()
-    .filter(task => !task.optional)
-    .reduce((sum, task) => sum + task.points, 0) + BONUS_POINTS;
-}
+// The race math (points, positions, states) is shared with the hub: js/race.js
+const getStudentPoints = studentId => Race.studentPoints(cohortData, studentId);
+const getMaxPoints = () => Race.maxPoints(cohortData);
+const getDragonPosition = () => Race.dragonPosition(cohortData, getNow());
+const getStudentPosition = studentId => Race.studentPosition(cohortData, studentId);
+const getStudentState = studentId => Race.studentState(cohortData, studentId, getNow());
 
 /**
  * "Now" for the dragon clock; ?now=YYYY-MM-DD previews another day of the cohort
@@ -126,49 +90,6 @@ function getNow() {
     if (!isNaN(date)) return date;
   }
   return new Date();
-}
-
-/**
- * Calculate dragon position (0–DRAGON_MAX%) with accelerating pace
- */
-function getDragonPosition() {
-  const now = getNow();
-  const start = new Date(cohortData.startDate + 'T00:00:00');
-  const end = new Date(cohortData.endDate + 'T23:59:59');
-  if (now <= start) return 0;
-  if (now >= end) return DRAGON_MAX;
-  const elapsed = (now - start) / (end - start); // 0..1
-  return Math.max(0, Math.pow(elapsed, DRAGON_EXPONENT) * DRAGON_MAX - 10);
-}
-
-/**
- * Calculate student position (0-100%)
- */
-function getStudentPosition(studentId) {
-  const points = getStudentPoints(studentId);
-  const maxPoints = getMaxPoints();
-  // Optional tasks add bonus points beyond maxPoints, so a completionist can exceed 100% — clamp to the finish line
-  return Math.min(100, (points / maxPoints) * 100);
-}
-
-/**
- * Get student state based on ratio to dragon position
- */
-function getStudentState(studentId) {
-  // Check if student dropped out
-  const student = cohortData.students.find(s => s.id === studentId);
-  if (student && student.dropped) return 'dropped';
-
-  const studentPos = getStudentPosition(studentId);
-  const dragonPos = getDragonPosition();
-
-  if (studentPos >= 100) return 'victory';
-  if (dragonPos < 5) return 'fresh'; // course just started
-
-  const ratio = studentPos / dragonPos;
-  if (ratio >= 0.9) return 'fresh';    // 90%+ of dragon
-  if (ratio >= 0.6) return 'stressed'; // 60-89% of dragon
-  return 'bitten';                      // < 60% of dragon
 }
 
 /**
@@ -419,7 +340,18 @@ function renderDashboard() {
   renderCheckinsTable();
 }
 
+/**
+ * A student who has opened the hub on this device gets a way back to it (js/hub.js keeps the key)
+ */
+function showHubLink() {
+  const link = document.getElementById('hub-link');
+  try {
+    if (link && localStorage.getItem('hub-key')) link.hidden = false;
+  } catch (error) { /* storage is off: no link */ }
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
+  showHubLink();
   loadData();
 });
