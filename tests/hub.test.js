@@ -24,6 +24,10 @@ const lessons = [
   { n: 4, week: 2, date: '2026-12-11', title: 'Четвёртый' },
 ];
 
+// The calls are set in Moscow time: a moment there → { date, minutes }
+const CALL = { start: 17 * 60, end: 19 * 60 };
+const msk = (date, clock) => moscowNow(new Date(`${date}T${clock}:00+03:00`));
+
 test('keyCandidates: the key from the link goes first, the remembered one second', () => {
   const other = 'Zzz999Zzz999Zzz999Zzz9';
   assert.deepEqual(keyCandidates(KEY, other), [KEY, other]);
@@ -249,6 +253,18 @@ test('pickLesson: a locked or unknown lesson is never selected', () => {
   assert.equal(pickLesson(lessons, { remembered: '1', seen: 'мусор' }), 2);
 });
 
+test('linkFromAddress: #lesson-N is a link, unless the page wrote it itself as the tab of last time', () => {
+  assert.equal(linkFromAddress('#lesson-2', null), '2');
+  assert.equal(linkFromAddress('#lesson-2', { hubTab: 3 }), '2');
+  assert.equal(linkFromAddress('#lesson-2', { hubTab: 2 }), null);
+  assert.equal(linkFromAddress('#lesson-x', null), null);
+  assert.equal(linkFromAddress('', null), null);
+  // a tab written by the page then loses to a lesson newer than any seen
+  const fresh = lessons.map(l => (l.n === 4 ? { ...l, homework: { text: 'Хук' } } : l));
+  assert.equal(pickLesson(fresh, { linked: linkFromAddress('#lesson-2', { hubTab: 2 }), remembered: '2', seen: '3' }), 4);
+  assert.equal(pickLesson(fresh, { linked: linkFromAddress('#lesson-2', null), remembered: '2', seen: '3' }), 2);
+});
+
 // A fake localStorage: what was written, and nothing else
 const fakeStorage = () => {
   const map = new Map();
@@ -278,15 +294,19 @@ test('lessonMemory: the newest lesson seen only grows, the old shared key is not
   assert.equal(memory.seen(), '3');
 });
 
-test('lockedNote: before and on the day of the call — when it opens; after it — the recording is on its way', () => {
-  assert.equal(lockedNote(lessons[3], '2026-12-09'), 'Урок 4 откроется после созвона 11 декабря');
-  assert.equal(lockedNote(lessons[3], '2026-12-11'), 'Урок 4 откроется после созвона 11 декабря');
-  assert.equal(lockedNote(lessons[3], '2026-12-12'), 'Урок 4 откроется, когда появится запись');
-  assert.equal(lockedNote({ n: 5 }, '2026-12-12'), 'Урок 5 откроется после созвона');
+test('lockedNote: until its call is over — when it opens; after it — the recording is on its way', () => {
+  assert.equal(lockedNote(lessons[3], msk('2026-12-09', '12:00'), CALL), 'Урок 4 откроется после созвона 11 декабря');
+  assert.equal(lockedNote(lessons[3], msk('2026-12-11', '18:59'), CALL), 'Урок 4 откроется после созвона 11 декабря');
+  assert.equal(lockedNote(lessons[3], msk('2026-12-11', '19:00'), CALL), 'Урок 4 откроется, когда появится запись');
+  assert.equal(lockedNote(lessons[3], msk('2026-12-11', '23:50'), CALL), 'Урок 4 откроется, когда появится запись');
+  assert.equal(lockedNote(lessons[3], msk('2026-12-12', '09:00'), CALL), 'Урок 4 откроется, когда появится запись');
+  assert.equal(lockedNote({ n: 5 }, msk('2026-12-12', '09:00'), CALL), 'Урок 5 откроется после созвона');
 });
 
-const CALL = { start: 17 * 60, end: 19 * 60 };
-const msk = (date, clock) => moscowNow(new Date(`${date}T${clock}:00+03:00`));
+test('lockedNote: a call time that does not read lasts the whole day', () => {
+  assert.equal(lockedNote(lessons[3], msk('2026-12-11', '23:50'), null), 'Урок 4 откроется после созвона 11 декабря');
+  assert.equal(lockedNote(lessons[3], msk('2026-12-12', '00:00'), null), 'Урок 4 откроется, когда появится запись');
+});
 
 test('parseCallTime: "17:00–19:00 МСК" → minutes of the Moscow day, anything else → null', () => {
   assert.deepEqual(parseCallTime('17:00–19:00 МСК'), CALL);
@@ -487,7 +507,7 @@ test('renderLesson: the reply card has a live region that repeats the copy feedb
 });
 
 test('renderTabs: exactly one tab is selected, and only it is in the tab order', () => {
-  const html = renderTabs(lessons, 2, '2026-12-05');
+  const html = renderTabs(lessons, 2, msk('2026-12-05', '12:00'), CALL);
   assert.equal((html.match(/aria-selected="true"/g) || []).length, 1);
   assert.equal((html.match(/tabindex="0"/g) || []).length, 1);
   assert.ok(/id="tab-2" data-lesson="2"\s+aria-selected="true" aria-controls="lesson-panel" tabindex="0"/.test(html));
@@ -495,7 +515,7 @@ test('renderTabs: exactly one tab is selected, and only it is in the tab order',
 });
 
 test('renderTabs: a locked tab is aria-disabled, out of the tab order, and says when it opens', () => {
-  const html = renderTabs(lessons, 1, '2026-12-05');
+  const html = renderTabs(lessons, 1, msk('2026-12-05', '12:00'), CALL);
   const locked = html.slice(html.indexOf('id="tab-3"'), html.indexOf('id="tab-4"'));
   assert.ok(locked.includes('aria-disabled="true"'));
   assert.ok(!/\sdisabled[\s>]/.test(locked));
@@ -505,14 +525,22 @@ test('renderTabs: a locked tab is aria-disabled, out of the tab order, and says 
   assert.ok(locked.includes('8 дек'));
 });
 
-test('renderTabs: after the date of its call a locked tab waits for the recording', () => {
-  const html = renderTabs(lessons, 1, '2026-12-09');
+test('renderTabs: after its call a locked tab waits for the recording', () => {
+  const html = renderTabs(lessons, 1, msk('2026-12-09', '12:00'), CALL);
   assert.ok(html.includes('title="Урок 3 откроется, когда появится запись"'));
   assert.ok(html.includes('title="Урок 4 откроется после созвона 11 декабря"'));
+  assert.ok(renderTabs(lessons, 1, msk('2026-12-11', '20:30'), CALL).includes('title="Урок 4 откроется, когда появится запись"'));
+});
+
+test('css: a press on a locked tab says when it opens, so the cursor does not forbid it', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'hub.css'), 'utf8');
+  const rule = /\.tab\[aria-disabled="true"\] \{([^}]*)\}/.exec(css);
+  assert.ok(rule);
+  assert.ok(!rule[1].includes('not-allowed'));
 });
 
 test('renderTabs: under the tabs an empty status line waits for a press on a locked one', () => {
-  const html = renderTabs(lessons, 1, '2026-12-05');
+  const html = renderTabs(lessons, 1, msk('2026-12-05', '12:00'), CALL);
   assert.ok(/<\/div>\s*<p class="tabs__hint" id="tabs-hint" role="status"><\/p>$/.test(html.trim()));
 });
 
@@ -939,12 +967,14 @@ const own = {
   ],
   checkins: { ann: ['acc', 'md'], bob: ['acc', 'idea', 'md', 'git'] },
 };
+// Lessons 1–3 are open on the hub, lesson 4 is still under a lock
 const called = [
-  { n: 3, date: '2026-12-08' },
-  { n: 1, date: '2026-12-01' },
-  { n: 2, date: '2026-12-04' },
+  { n: 3, date: '2026-12-08', homework: { text: 'Git' } },
+  { n: 1, date: '2026-12-01', materials: [{ type: 'video', title: 'Запись', url: 'https://youtu.be/x' }] },
+  { n: 2, date: '2026-12-04', homework: { text: 'Инструкции' } },
   { n: 4, date: '2026-12-11' },
 ];
+const opened = called.map(lesson => (lesson.n === 4 ? { ...lesson, homework: { text: 'Хук' } } : lesson));
 
 test('missingTasks: required tasks without a mark, by lesson, for the lessons whose day has come', () => {
   assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-10'), [
@@ -953,14 +983,18 @@ test('missingTasks: required tasks without a mark, by lesson, for the lessons wh
   ]);
 });
 
-test('missingTasks: the day of the call counts, the day before it does not', () => {
+test('missingTasks: only a lesson open on the hub, and not before its day — a locked one waits, even on its day', () => {
   assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-07').map(group => group.n), [1]);
   assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-08').map(group => group.n), [1, 3]);
-  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-11').map(group => group.n), [1, 3, 4]);
+  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-11').map(group => group.n), [1, 3]);
+  assert.deepEqual(missingTasks(own, 'ann', called, '2026-12-15').map(group => group.n), [1, 3]);
+  // homework posted ahead of the call is not asked for before the call's day
+  assert.deepEqual(missingTasks(own, 'ann', opened, '2026-12-10').map(group => group.n), [1, 3]);
+  assert.deepEqual(missingTasks(own, 'ann', opened, '2026-12-11').map(group => group.n), [1, 3, 4]);
 });
 
 test('missingTasks: bonus tasks, the call itself and tasks after no call are never asked for', () => {
-  const ids = missingTasks(own, 'nobody', called, '2026-12-31').flatMap(group => group.tasks.map(task => task.id));
+  const ids = missingTasks(own, 'nobody', opened, '2026-12-31').flatMap(group => group.tasks.map(task => task.id));
   assert.deepEqual(ids, ['acc', 'idea', 'md', 'git', 'hook']);
 });
 
@@ -969,7 +1003,7 @@ test('missingTasks: everything marked — nothing left; odd input — nothing, n
   assert.deepEqual(missingTasks(null, 'ann', called, '2026-12-10'), []);
   assert.deepEqual(missingTasks(own, 'ann', null, '2026-12-10'), []);
   assert.deepEqual(missingTasks(own, 'ann', called, undefined), []);
-  assert.deepEqual(missingTasks({ ...own, checkins: { ann: 'acc' } }, 'ann', [{ n: 1, date: '2026-12-01' }], '2026-12-10')
+  assert.deepEqual(missingTasks({ ...own, checkins: { ann: 'acc' } }, 'ann', [called[1]], '2026-12-10')
     .flatMap(group => group.tasks.map(task => task.id)), ['acc', 'idea']);
   assert.deepEqual(missingTasks(own, 'ann', [{ n: 3, date: 'скоро' }, { n: 1 }, null], '2026-12-31'), []);
 });
@@ -1048,6 +1082,16 @@ test('renderMeCard: a line for each state of the chase', () => {
   assert.ok(card({ state: 'bitten' }).includes('Дракон догнал. Его можно обогнать: начни с заданий ниже'));
   assert.ok(card({ state: 'victory' }).includes('Ты на финише'));
   assert.ok(/class="me-card__state state-bitten"/.test(card({ state: 'bitten' })));
+});
+
+test('renderMeCard: nothing left to mark — the chase line promises no tasks below', () => {
+  const stressed = card({ state: 'stressed', missing: [] });
+  const bitten = card({ state: 'bitten', missing: [] });
+  assert.ok(stressed.includes('Дракон близко, но всё сданное уже отмечено — отрыв вернут следующие задания'));
+  assert.ok(bitten.includes('Дракон догнал, но всё сданное уже отмечено — обогнать его помогут следующие задания'));
+  for (const html of [stressed, bitten]) assert.ok(!html.includes('ниже'));
+  assert.ok(card({ state: 'fresh', missing: [] }).includes('Ты впереди дракона'));
+  assert.ok(!/дракон/i.test(card({ state: 'bitten', missing: [], over: true })));
 });
 
 test('renderMeCard: once the cohort is over there is no word about the dragon, the finish stays', () => {

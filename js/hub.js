@@ -228,6 +228,17 @@
   }
 
   /**
+   * #lesson-3 in the address → "3", a link to the lesson. Null when the page wrote
+   * it itself: a press on a tab marks its own hash in history.state ({ hubTab }),
+   * and a reload or a restored browser tab must still open a lesson newer than any seen
+   */
+  function linkFromAddress(hash, state) {
+    const match = /^#lesson-(\d+)$/.exec(hash || '');
+    if (!match) return null;
+    return state && Number(state.hubTab) === Number(match[1]) ? null : match[1];
+  }
+
+  /**
    * What a student saw in one hub, kept apart from other hubs: the tab they were
    * on and the highest open lesson they have seen. `storage` reads and writes as
    * localStorage does
@@ -263,17 +274,26 @@
     [STORE_LESSON, STORE_LATEST, STORE_ME].forEach(name => storage.setItem(`${name}:${key}`, null));
   }
 
-  /** Why a locked tab does not open: up to the day of its call — when it will; after it — the recording is on its way */
-  function lockedNote(lesson, today) {
-    const n = Number(lesson.n);
-    const when = formatDate(lesson.date);
-    if (when && today && lesson.date < today) return `Урок ${n} откроется, когда появится запись`;
-    return `Урок ${n} откроется после созвона${when ? ` ${when}` : ''}`;
-  }
-
   // Moscow keeps UTC+3 all year: the calls are set in its time
   const MSK_OFFSET = 3 * 60;
   const pad2 = n => String(n).padStart(2, '0');
+
+  /** The lesson's call is behind us in Moscow; a call time that does not read lasts all day */
+  function callOver(lesson, now, call) {
+    if (!ISO_RE.test(lesson.date || '') || !now) return false;
+    return lesson.date < now.date || (lesson.date === now.date && Boolean(call) && now.minutes >= call.end);
+  }
+
+  /**
+   * Why a locked tab does not open: until its call is over — when it will; after
+   * it — the recording is on its way. `now` is the Moscow moment (moscowNow)
+   */
+  function lockedNote(lesson, now, call) {
+    const n = Number(lesson.n);
+    const when = formatDate(lesson.date);
+    if (when && callOver(lesson, now, call)) return `Урок ${n} откроется, когда появится запись`;
+    return `Урок ${n} откроется после созвона${when ? ` ${when}` : ''}`;
+  }
 
   /** "17:00–19:00 МСК" → { start, end } in minutes of the Moscow day; null when it does not read */
   function parseCallTime(text) {
@@ -300,8 +320,7 @@
    * homework posted ahead must not skip the call. A call time that does not read lasts all day
    */
   function nextLesson(lessons, now, call) {
-    const lesson = lessons.find(l => ISO_RE.test(l.date || '')
-      && (l.date > now.date || (l.date === now.date && (!call || now.minutes < call.end))));
+    const lesson = lessons.find(l => ISO_RE.test(l.date || '') && !callOver(l, now, call));
     return lesson ? lesson.n : null;
   }
 
@@ -554,16 +573,16 @@
   /**
    * One tab per lesson; a lesson that is not open yet is a tab under a lock. It
    * is aria-disabled rather than disabled, so a press on it can say when it opens:
-   * the line under the tabs. `today` is the Moscow day
+   * the line under the tabs. `now` is the Moscow moment, `call` the call's time
    */
-  function renderTabs(lessons, selected, today) {
+  function renderTabs(lessons, selected, now, call) {
     const tabs = lessons.map(lesson => {
       const n = Number(lesson.n);
       const date = formatDate(lesson.date, true);
       if (!isOpen(lesson)) {
         return `
           <button class="tab" type="button" role="tab" id="tab-${n}" aria-selected="false" aria-disabled="true" tabindex="-1"
-            data-locked="${n}" title="${esc(lockedNote(lesson, today))}">
+            data-locked="${n}" title="${esc(lockedNote(lesson, now, call))}">
             <span class="tab__name">Урок ${n}</span>
             <span class="tab__date">${icon('lock')}${date}</span>
           </button>`;
@@ -749,7 +768,7 @@
       ${renderHomework(lesson, hub, base)}`;
   }
 
-  function renderLessons(hub, lessons, selected, base, today) {
+  function renderLessons(hub, lessons, selected, base, now, call) {
     const lesson = lessons.find(l => Number(l.n) === Number(selected));
     const panel = lesson
       ? renderLesson(lesson, hub, base)
@@ -758,7 +777,7 @@
       <section class="section section--first" id="lessons">
         <div class="container">
           <h2 class="sr-only">Уроки</h2>
-          ${renderTabs(lessons, selected, today)}
+          ${renderTabs(lessons, selected, now, call)}
           <div class="lesson" id="lesson-panel" role="tabpanel"${lesson ? ` aria-labelledby="tab-${Number(selected)}"` : ''}>
             ${panel}
           </div>
@@ -938,15 +957,17 @@
 
   /**
    * What a student has no mark for yet, by lesson: the required tasks of every
-   * lesson whose call day (its date in hub.json) is today or earlier, Moscow time.
-   * Bonus tasks, the calls themselves and tasks after no call are never asked for;
-   * a lesson with nothing left is left out
+   * lesson open on the hub whose call day (its date in hub.json) is today or
+   * earlier, Moscow time. A locked lesson has no homework to hand in yet, even on
+   * its day. Bonus tasks, the calls themselves and tasks after no call are never
+   * asked for; a lesson with nothing left is left out
    */
   function missingTasks(data, studentId, lessons, today) {
     const checkins = data && data.checkins && data.checkins[studentId];
     const done = new Set((Array.isArray(checkins) ? checkins : []).map(String));
     return (Array.isArray(lessons) ? lessons : [])
-      .filter(lesson => lesson && ISO_RE.test(lesson.date || '') && typeof today === 'string' && lesson.date <= today)
+      .filter(lesson => lesson && ISO_RE.test(lesson.date || '') && typeof today === 'string' && lesson.date <= today
+        && isOpen(lesson))
       .map(lesson => Number(lesson.n))
       .sort((a, b) => a - b)
       .map(n => ({ n, tasks: lessonTasks(data, n).filter(task => !task.optional && !done.has(task.id)) }))
@@ -979,6 +1000,11 @@
     bitten: 'Дракон догнал. Его можно обогнать: начни с заданий ниже',
     victory: 'Ты на финише',
   };
+  // Nothing left without a mark: the line promises no tasks below
+  const ME_NOTES_CLEAR = {
+    stressed: 'Дракон близко, но всё сданное уже отмечено — отрыв вернут следующие задания',
+    bitten: 'Дракон догнал, но всё сданное уже отмечено — обогнать его помогут следующие задания',
+  };
 
   /**
    * The chosen student's card under the race: points, a line on the chase, the
@@ -987,7 +1013,8 @@
    */
   function renderMeCard({ student, points, max, state, over, missing }) {
     const known = Object.prototype.hasOwnProperty.call(ME_NOTES, state);
-    const note = known && (!over || state === 'victory') ? ME_NOTES[state] : '';
+    const clear = !(missing || []).length && Object.prototype.hasOwnProperty.call(ME_NOTES_CLEAR, state);
+    const note = known && (!over || state === 'victory') ? (clear ? ME_NOTES_CLEAR : ME_NOTES)[state] : '';
     const groups = (missing || []).map(group => {
       const n = Number(group.n);
       const rows = group.tasks.map(task => `
@@ -1158,12 +1185,6 @@
     observer.observe(race);
   }
 
-  /** #lesson-3 in the address → "3" */
-  function linkedLesson() {
-    const match = /^#lesson-(\d+)$/.exec(location.hash);
-    return match ? match[1] : null;
-  }
-
   function mount(main, hub, base, params, key) {
     const lessons = (hub.lessons || []).slice().sort((a, b) => a.n - b.n);
     const byNumber = n => lessons.find(l => Number(l.n) === Number(n));
@@ -1175,9 +1196,11 @@
       local: localCallTime(next.date, call, moment => -moment.getTimezoneOffset()),
     };
 
-    // The lesson from the link wins, then a lesson newer than any seen, then the tab of last time
+    // The lesson from the link wins, then a lesson newer than any seen, then the tab of last time.
+    // A hash the page wrote itself is that tab of last time, not a link
     const memory = lessonMemory({ getItem: readStored, setItem: writeStored }, key);
-    const linked = linkedLesson();
+    const hashed = linkFromAddress(location.hash, null);
+    const linked = linkFromAddress(location.hash, history.state);
     const selected = pickLesson(lessons, { linked, remembered: memory.tab(), seen: memory.seen() });
     let current = selected;
 
@@ -1193,7 +1216,7 @@
     };
 
     main.innerHTML = renderHero(hub, next, when)
-      + renderLessons(hub, lessons, selected, base, now.date)
+      + renderLessons(hub, lessons, selected, base, now, call)
       + renderProgress()
       + renderUseful(hub.useful, base);
 
@@ -1201,17 +1224,21 @@
     const panel = main.querySelector('#lesson-panel');
     const hint = main.querySelector('#tabs-hint');
     const tabs = [...main.querySelectorAll('.tab[data-lesson]')];
+    // The arrow keys walk the locked tabs too: from the keyboard they say when they open
+    const allTabs = [...main.querySelectorAll('.tab')];
 
     // A locked lesson asked for, by a press or by a link, says when it opens; true if it did
     const explain = n => {
       const lesson = byNumber(n);
-      hint.textContent = lesson && !isOpen(lesson) ? lockedNote(lesson, now.date) : '';
+      hint.textContent = lesson && !isOpen(lesson) ? lockedNote(lesson, now, call) : '';
       return Boolean(hint.textContent);
     };
 
-    // The address names the selected tab, so the link to a lesson can be copied
+    // The address names the selected tab, so the link to a lesson can be copied;
+    // history.state marks the hash as the page's own (linkFromAddress)
     const pointAt = n => {
-      history.replaceState(null, '', `${location.pathname}${location.search}${n ? `#lesson-${Number(n)}` : ''}`);
+      history.replaceState(n ? { hubTab: Number(n) } : null, '',
+        `${location.pathname}${location.search}${n ? `#lesson-${Number(n)}` : ''}`);
     };
 
     // The race's tasks of the lesson join its panel, under the homework, once the race
@@ -1264,21 +1291,23 @@
       if (copy) copyHomework(copy, byNumber(copy.dataset.copyHw));
     });
 
-    // Arrow keys walk the open tabs, as in any tab list
+    // Arrow keys walk the tabs, as in any tab list: an open one is selected,
+    // a locked one takes the focus and says when it opens, the selection stays
     main.querySelector('.tabs').addEventListener('keydown', event => {
-      const at = tabs.indexOf(document.activeElement);
+      const at = allTabs.indexOf(document.activeElement);
       if (at < 0) return;
-      const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: allTabs.length - 1 }[event.key];
       if (to === undefined) return;
       event.preventDefault();
-      const tab = tabs[(to + tabs.length) % tabs.length];
+      const tab = allTabs[(to + allTabs.length) % allTabs.length];
       tab.focus();
-      choose(tab);
+      if (tab.dataset.locked) explain(tab.dataset.locked);
+      else choose(tab);
     });
 
     // A link to a locked or unknown lesson leaves the address naming the tab shown instead
     window.addEventListener('hashchange', () => {
-      const n = linkedLesson();
+      const n = linkFromAddress(location.hash, null);
       if (!n) return;
       if (select(n)) section.scrollIntoView();
       else {
@@ -1409,7 +1438,7 @@
     else if (linked) {
       if (explain(linked)) section.scrollIntoView();
       pointAt(selected);
-    }
+    } else if (hashed && Number(hashed) !== selected) pointAt(selected);
 
     mountRace(main.querySelector('#race'), params, hub.cohort)
       .then(loadRace)
@@ -1511,7 +1540,8 @@
     const rest = new URLSearchParams(params);
     rest.delete('k');
     const query = rest.toString();
-    history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+    // history.state says whose the hash is (linkFromAddress): it stays as it was
+    history.replaceState(history.state, '', location.pathname + (query ? `?${query}` : '') + location.hash);
   }
 
   async function init() {
@@ -1579,7 +1609,7 @@
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
     parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
     timecodeSeconds, momentUrl, chapterCount,
-    settleKeys, forgetKey,
+    settleKeys, forgetKey, linkFromAddress,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

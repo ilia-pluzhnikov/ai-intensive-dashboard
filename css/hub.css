@@ -360,7 +360,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   border-color: var(--color-border);
   background: transparent;
   color: var(--color-text-dim);
-  cursor: not-allowed;
+  cursor: default;
 }
 .tab[aria-disabled="true"] .tab__date { opacity: 0.8; }
 /* a press on a locked tab: when it opens, in a quiet line under the tabs */
