@@ -20,9 +20,11 @@ hub.json правится руками; длинный текст домашки
 оглавление записи — командой chapters: она читает раздел «## Оглавление»
 расшифровки урока (материал text с файлом .md) со строками «- **00:46:52** — тема»;
 время без часов («46:52») — минуты и секунды, как на YouTube и на странице.
-push не затирает hub.json, который в бакете поменяли из другой рабочей копии:
-рядом с hub.json лежит .synced — sha256 боевого hub.json после последнего pull
-или push. Залить свой поверх чужих правок: push --overwrite.
+push не затирает hub.json и файлы, которые в бакете поменяли из другой рабочей
+копии: рядом с hub.json лежит .synced — sha256 боевого hub.json после последнего
+pull или push. Залить своё поверх чужих правок: push --overwrite. Если в локальном
+hub.json есть незалитые правки, pull --files его не трогает и только докачивает
+файлы, которых нет.
 Файлы уроков кладутся в live/hub/<ключ>/files/ и упоминаются в hub.json:
 materials[].file, author.avatar, extras[].image, useful[].image.
 """
@@ -256,7 +258,8 @@ def check(hub, directory, today=None):
             errors.append(f"{where}: файлы «{Path(name).suffix or 'без расширения'}» бакет отдаст без типа — "
                           f"годятся {', '.join(CONTENT_TYPES)}")
         elif not (directory / "files" / name).is_file():
-            errors.append(f"{where}: нет файла files/{name}")
+            errors.append(f"{where}: нет файла files/{name} — положи его туда или забери из бакета: "
+                          "python tools/hub/hub.py pull --files")
         else:
             used.add(name)
 
@@ -505,17 +508,37 @@ def hub_diff(remote, local):
 def guard_bucket(remote, hub, directory, overwrite):
     """hub.json в бакете меняли не из этой копии: показать, что пропадёт, и без --overwrite не заливать."""
     lines = "\n".join(f"  - {line}" for line in hub_diff(remote, hub))
+    fresh = read_synced(directory) is None
     if overwrite:
-        print(f"  ! затираю hub.json в бакете локальным (--overwrite), а там есть чужие правки:\n{lines}")
+        # Без .synced не узнать, чьи это правки, — может, свои
+        why = "эта папка с бакетом ещё не сверялась, различия" if fresh else "а его меняли из другой рабочей копии"
+        print(f"  ! затираю hub.json в бакете локальным (--overwrite), {why}:\n{lines}")
         return
-    if read_synced(directory) is None:
+    if fresh:
         why = "эта папка ещё не сверялась с бакетом (нет файла .synced), а hub.json в бакете отличается от локального"
     else:
         why = "hub.json в бакете поменяли после последнего pull или push из этой папки — похоже, из другой рабочей копии"
     raise SystemExit(
         f"не заливаю: {why}\n{lines}\n"
-        "забрать боевой: python tools/hub/hub.py pull --force (локальные правки пропадут — перенеси их заново)\n"
+        "забрать боевой: python tools/hub/hub.py pull --force --files (локальные правки пропадут — перенеси их заново)\n"
         "затереть боевой локальным: python tools/hub/hub.py push --overwrite"
+    )
+
+
+def guard_files(names, directory, overwrite):
+    """Бакет менялся не из этой копии, а файлы там другого размера: может, их обновили — без --overwrite не затирать."""
+    listed = ", ".join(names)
+    if overwrite:
+        print(f"  ! затираю файлы в бакете локальными (--overwrite): {listed}")
+        return
+    if read_synced(directory) is None:
+        why = "эта папка ещё не сверялась с бакетом (нет файла .synced)"
+    else:
+        why = "бакет обновляли после последнего pull или push из этой папки — похоже, из другой рабочей копии"
+    raise SystemExit(
+        f"не заливаю: {why}, а эти файлы там другого размера, чем здесь: {listed}\n"
+        "забрать боевые: python tools/hub/hub.py pull --force --files (эти файлы заменятся боевыми — свои положи заново)\n"
+        "затереть боевые локальными: python tools/hub/hub.py push --overwrite"
     )
 
 
@@ -629,13 +652,21 @@ def cmd_push(args):
     # Сверка с бакетом — до заливки файлов, чтобы при отказе ничего не уехало
     remote = fetch(f"{SITE}/{prefix}/hub.json")
     same = remote is not None and without_stamp(json.loads(remote)) == without_stamp(hub)
-    if remote is not None and not same and digest(remote) != read_synced(directory):
+    # Бакет менялся после последнего pull или push из этой папки (или она с ним ещё не сверялась)
+    moved = remote is not None and digest(remote) != read_synced(directory)
+    if moved and not same:
         guard_bucket(json.loads(remote), hub, directory, args.overwrite)
 
+    sizes = {name: remote_size(f"{SITE}/{prefix}/files/{name}") for name in sorted(used)}
+    # Файл другой копии может поменяться и при том же hub.json: в нём сменится только дата
+    differ = [name for name, size in sizes.items() if size not in (None, (directory / "files" / name).stat().st_size)]
+    if moved and differ:
+        guard_files(differ, directory, args.overwrite)
+
     changed = False
-    for name in sorted(used):
+    for name, size in sizes.items():
         local = directory / "files" / name
-        if not args.force and remote_size(f"{SITE}/{prefix}/files/{name}") == local.stat().st_size:
+        if not args.force and size == local.stat().st_size:
             print(f"  = {name}")
             continue
         changed = True
@@ -653,9 +684,10 @@ def cmd_push(args):
             hub["updated"] = date.today().isoformat()
             save(directory, hub)
             upload(directory / "hub.json", f"{prefix}/hub.json", "no-cache")
+            # yc принял файл — в бакете он; запоздалое чтение ниже не должно выдать свой push за чужой
+            mark_synced(directory, (directory / "hub.json").read_bytes())
             if fetch(f"{SITE}/{prefix}/hub.json") != (directory / "hub.json").read_bytes():
                 raise SystemExit("залил, но сайт отдаёт другой hub.json — проверь бакет")
-            mark_synced(directory, (directory / "hub.json").read_bytes())
     if args.dry_run:
         print("это была проверка (--dry-run): в бакет ничего не ушло")
     print(link(directory))
@@ -668,22 +700,29 @@ def cmd_pull(args):
     if remote is None:
         raise SystemExit("в бакете нет хаба с таким ключом")
     target = directory / "hub.json"
-    if target.exists() and target.read_bytes() != remote and not args.force:
+    # Локальные правки не трогаем; с --files докачиваем только недостающие файлы — например, после pull --force
+    keep = target.exists() and target.read_bytes() != remote and not args.force
+    if keep and not args.files:
         raise SystemExit(
             "локальный hub.json отличается от боевого — возможно, в нём незалитые правки\n"
             "затереть локальный боевым: pull --force"
         )
-    hub = json.loads(remote)
     (directory / "files").mkdir(parents=True, exist_ok=True)
-    target.write_bytes(remote)
-    mark_synced(directory, remote)
-    print(f"hub.json → {target}")
+    if keep:
+        hub = load(directory)
+        print("локальный hub.json отличается от боевого — его не трогаю, забираю только файлы, которых нет\n"
+              "затереть локальный боевым: pull --force --files")
+    else:
+        hub = json.loads(remote)
+        target.write_bytes(remote)
+        mark_synced(directory, remote)
+        print(f"hub.json → {target}")
     if args.files:
         # Имя из бакета становится путём на диске, поэтому только безопасные имена
         names = {name for _, name in hub_files(hub) if isinstance(name, str) and FILE_RE.match(name)}
         for name in sorted(names):
             local = directory / "files" / name
-            if local.exists() and local.stat().st_size == remote_size(f"{prefix}/files/{name}"):
+            if local.exists() and (keep or local.stat().st_size == remote_size(f"{prefix}/files/{name}")):
                 continue
             data = fetch(f"{prefix}/files/{name}")
             if data is None:

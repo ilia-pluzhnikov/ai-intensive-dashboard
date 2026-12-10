@@ -215,7 +215,7 @@ class PushGuardTest(CliTest):
         said = f"{printed}\n{code}"
         self.assertNotEqual(code, 0)
         self.assertIn("в бакете у урока 2 есть материалы и домашка, локально нет", said)
-        self.assertIn("pull --force", said)
+        self.assertIn("pull --force --files", said)
         self.assertIn("--overwrite", said)
         self.assertEqual(self.bucket.uploads, [])
         self.assertEqual(self.bucket.hub_json(), newer)
@@ -275,11 +275,149 @@ class PushGuardTest(CliTest):
         self.write_local(sample_hub())
         for name in SAMPLE_FILES:
             (self.dir / "files" / name).write_bytes(f"bucket {name}".encode("utf-8"))
+        code, printed = self.cli("push", "--dry-run")
+        self.assertEqual(code, 0, printed)
+        self.assertFalse((self.dir / ".synced").exists())
         code, printed = self.cli("push")
         self.assertEqual(code, 0, printed)
         self.assertIn("заливать нечего", printed)
         self.assertEqual(self.bucket.uploads, [])
         self.assertEqual(self.synced(), self.bucket_digest())
+
+    def test_overwrite_without_synced_does_not_blame_another_copy(self):
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        local = sample_hub()
+        local["lessons"][1]["homework"] = {"text": "Сделай"}
+        self.write_local(local, SAMPLE_FILES)
+        code, printed = self.cli("push", "--overwrite")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("локально у урока 2 есть домашка, в бакете нет", printed)
+        self.assertIn("не сверялась", printed)
+        self.assertNotIn("чуж", printed)
+
+    def test_a_late_read_after_upload_is_not_taken_for_another_copy(self):
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        old = self.bucket.objects[f"{PREFIX}/hub.json"]
+        reads = []
+
+        def late_once(url):
+            # Проверочное чтение после заливки отдаёт ещё старый hub.json, дальше — новый
+            reads.append(url)
+            return old if len(reads) == 2 else self.bucket.fetch(url)
+
+        local = self.local_hub()
+        local["lessons"][1]["homework"] = {"text": "Сделай"}
+        hub.save(self.dir, local)
+        with mock.patch.object(hub, "fetch", late_once):
+            code, _ = self.cli("push")
+        self.assertIn("сайт отдаёт другой hub.json", code)
+        local = self.local_hub()
+        local["lessons"][1]["title"] = "Второй созвон, поправленный"
+        hub.save(self.dir, local)
+        code, printed = self.cli("push")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.bucket.hub_json()["lessons"][1]["title"], "Второй созвон, поправленный")
+
+
+class PushFilesGuardTest(CliTest):
+    """A file another copy replaced in the bucket must not be rolled back by a stale copy."""
+
+    RECAP = f"{PREFIX}/files/lesson-1-recap.mp4"
+
+    def setUp(self):
+        super().setUp()
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        # Другая копия перезалила выжимку: в hub.json поменялась только дата
+        newer = sample_hub()
+        newer["updated"] = "2030-01-02"
+        self.bucket.put_hub(newer)
+        self.bucket.objects[self.RECAP] = b"new recap from the other copy"
+        # А эта копия поправила обложку и заливает её
+        (self.dir / "files" / "cover.webp").write_bytes(b"fixed cover, other size")
+        self.bucket.uploads.clear()
+
+    def test_refuses_and_names_the_files(self):
+        code, printed = self.cli("push")
+        said = f"{printed}\n{code}"
+        self.assertNotEqual(code, 0)
+        self.assertIn("lesson-1-recap.mp4", said)
+        self.assertIn("cover.webp", said)
+        self.assertIn("pull --force --files", said)
+        self.assertIn("--overwrite", said)
+        self.assertEqual(self.bucket.uploads, [])
+        self.assertEqual(self.bucket.objects[self.RECAP], b"new recap from the other copy")
+
+    def test_the_hint_leads_to_a_push_that_keeps_the_new_file(self):
+        self.cli("push")
+        code, printed = self.cli("pull", "--force", "--files")
+        self.assertEqual(code, 0, printed)
+        (self.dir / "files" / "cover.webp").write_bytes(b"fixed cover, other size")
+        code, printed = self.cli("push")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.bucket.uploads, [f"{PREFIX}/files/cover.webp", f"{PREFIX}/hub.json"])
+        self.assertEqual(self.bucket.objects[self.RECAP], b"new recap from the other copy")
+
+    def test_overwrite_puts_the_local_files_up(self):
+        code, printed = self.cli("push", "--overwrite")
+        self.assertEqual(code, 0, printed)
+        self.assertIn(self.RECAP, self.bucket.uploads)
+        synced = (self.dir / ".synced").read_text(encoding="utf-8").strip()
+        self.assertEqual(synced, hub.digest(self.bucket.objects[f"{PREFIX}/hub.json"]))
+
+
+class PullTest(CliTest):
+    def test_refused_pull_leaves_synced_alone_and_force_takes_the_bucket(self):
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        local = sample_hub()
+        local["lessons"][1]["title"] = "Моя правка"
+        self.write_local(local, SAMPLE_FILES)
+        code, _ = self.cli("pull")
+        self.assertIn("pull --force", code)
+        self.assertFalse((self.dir / ".synced").exists())
+        self.assertEqual(self.local_hub(), local)
+        code, printed = self.cli("pull", "--force")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.local_hub(), sample_hub())
+        self.assertEqual((self.dir / ".synced").read_text(encoding="utf-8").strip(),
+                         hub.digest(self.bucket.objects[f"{PREFIX}/hub.json"]))
+
+    def test_a_missing_file_after_pull_force_comes_with_pull_files(self):
+        """Another copy added a lesson with a file; this copy took hub.json alone and redid its edit."""
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        newer = sample_hub()
+        newer["lessons"][1]["materials"] = [{"type": "pdf", "title": "Конспект", "file": "lesson-2-notes.pdf"}]
+        self.bucket.put_hub(newer)
+        self.bucket.objects[f"{PREFIX}/files/lesson-2-notes.pdf"] = b"%PDF notes"
+        local = self.local_hub()
+        local["lessons"][0]["title"] = "Моя правка"
+        hub.save(self.dir, local)
+        code, _ = self.cli("push")
+        self.assertIn("pull --force --files", code)
+
+        self.assertEqual(self.cli("pull", "--force")[0], 0)
+        synced = (self.dir / ".synced").read_text(encoding="utf-8")
+        local = self.local_hub()
+        local["lessons"][0]["title"] = "Моя правка"
+        hub.save(self.dir, local)
+        (self.dir / "files" / "cover.webp").write_bytes(b"my own new cover")
+        code, printed = self.cli("push")
+        self.assertEqual(code, 1)
+        self.assertIn("нет файла files/lesson-2-notes.pdf", printed)
+        self.assertIn("pull --files", printed)
+
+        code, printed = self.cli("pull", "--files")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.local_hub(), local)
+        self.assertEqual((self.dir / "files" / "lesson-2-notes.pdf").read_bytes(), b"%PDF notes")
+        self.assertEqual((self.dir / "files" / "cover.webp").read_bytes(), b"my own new cover")
+        self.assertEqual((self.dir / ".synced").read_text(encoding="utf-8"), synced)
+        code, printed = self.cli("push")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.bucket.hub_json()["lessons"][0]["title"], "Моя правка")
+        self.assertEqual(self.bucket.objects[f"{PREFIX}/files/cover.webp"], b"my own new cover")
 
 
 class CheckTest(CliTest):
