@@ -70,6 +70,7 @@
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     crown: '<path d="M4 19h16M5 15L3.5 7l5 3.5L12 5l3.5 5.5 5-3.5L19 15z"/>',
     flag: '<path d="M6 21V4M6 4h11l-2.5 4 2.5 4H6"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>',
   };
 
   // Material type → icon of its tile; "clip" is an inline player, not a tile
@@ -279,6 +280,47 @@
   function materialHref(material, base) {
     if (material.file) return FILE_RE.test(material.file) ? `${base}files/${material.file}` : null;
     return URL_RE.test(material.url || '') ? material.url : null;
+  }
+
+  // ЧЧ:ММ:СС or ММ:СС; with hours the minutes take two digits
+  const TIMECODE_RE = /^(?:(\d{1,2}):([0-5]\d)|([0-5]?\d)):([0-5]\d)$/;
+  const YOUTUBE_HOST_RE = /^(?:youtu\.be|(?:[\w-]+\.)?youtube\.com)$/i;
+
+  /** "00:46:52" → 2812, the second of the recording a chapter starts at; null when it does not read */
+  function timecodeSeconds(t) {
+    const m = TIMECODE_RE.exec(String(t || '').trim());
+    if (!m) return null;
+    return Number(m[1] || 0) * 3600 + Number(m[2] || m[3]) * 60 + Number(m[4]);
+  }
+
+  /**
+   * The recording at a given second: YouTube (youtu.be or youtube.com) takes
+   * t in seconds; the URL API keeps the rest of the link. Null for any other
+   * address — a chapter then stays plain text
+   */
+  function momentUrl(url, seconds) {
+    if (!URL_RE.test(url || '') || !Number.isFinite(seconds) || seconds < 0) return null;
+    let link;
+    try {
+      link = new URL(url);
+    } catch (error) {
+      return null;
+    }
+    if (!YOUTUBE_HOST_RE.test(link.hostname)) return null;
+    link.searchParams.set('t', String(Math.floor(seconds)));
+    return link.href;
+  }
+
+  /** "28 глав": the word agrees with the number — 1 глава, 2 главы, 5 глав */
+  function chapterCount(n) {
+    const tens = n % 100;
+    const ones = n % 10;
+    let word = 'глав';
+    if (tens < 11 || tens > 14) {
+      if (ones === 1) word = 'глава';
+      else if (ones >= 2 && ones <= 4) word = 'главы';
+    }
+    return `${n} ${word}`;
   }
 
   const RULE_RE = /^[—–-]{3,}$/;
@@ -504,6 +546,35 @@
       </a>`;
   }
 
+  /**
+   * The recording's chapters, folded under the tiles: a call runs for hours.
+   * A row leads to its moment of the recording — the first video with a link —
+   * when that is on YouTube; otherwise the rows are plain text. A chapter
+   * without a time that reads or without a title is left out
+   */
+  function renderChapters(lesson) {
+    const chapters = (Array.isArray(lesson.chapters) ? lesson.chapters : [])
+      .filter(c => c && timecodeSeconds(c.t) !== null && String(c.title || '').trim());
+    if (!chapters.length) return '';
+    const video = (lesson.materials || []).find(m => m.type === 'video' && URL_RE.test(m.url || ''));
+    const rows = chapters.map(c => {
+      const href = video ? momentUrl(video.url, timecodeSeconds(c.t)) : null;
+      const inner = `<span class="chapters__t">${esc(String(c.t).trim())}</span><span class="chapters__title">${esc(String(c.title).trim())}</span>`;
+      return href
+        ? `<li><a class="chapters__row" href="${esc(href)}" ${EXTERNAL}>${inner}</a></li>`
+        : `<li><span class="chapters__row">${inner}</span></li>`;
+    });
+    return `
+        <details class="chapters">
+          <summary class="chapters__toggle">
+            <span class="chapters__label">Оглавление записи</span>
+            <span class="chapters__count">· ${chapterCount(chapters.length)}</span>
+            ${icon('chevron', 'chapters__chevron')}
+          </summary>
+          <ol class="chapters__list">${rows.join('')}</ol>
+        </details>`;
+  }
+
   /** A picture that lives with the hub's files: the frame of an extra, the cover of an article */
   function renderPicture(item, base, className) {
     const src = item.image ? materialHref({ file: item.image }, base) : null;
@@ -592,6 +663,7 @@
     const tiles = materials.filter(m => m.type !== 'clip').map(m => renderMaterial(m, base)).join('');
     const clips = materials.filter(m => m.type === 'clip').map(m => renderMaterial(m, base)).join('');
     const points = (lesson.points || []).map(p => `<li>${esc(p)}</li>`).join('');
+    const chapters = renderChapters(lesson);
 
     return `
       <header class="lesson__head">
@@ -601,10 +673,10 @@
         </div>
         ${when ? `<span class="pill">${when}</span>` : ''}
       </header>
-      ${tiles ? `
+      ${tiles || chapters ? `
       <section class="block">
         <h4 class="block__title">Материалы</h4>
-        <div class="mats">${tiles}</div>
+        ${tiles ? `<div class="mats">${tiles}</div>` : ''}${chapters}
       </section>` : ''}
       ${points || clips ? `
       <section class="block">
@@ -1158,6 +1230,7 @@
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
     parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
+    timecodeSeconds, momentUrl, chapterCount,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

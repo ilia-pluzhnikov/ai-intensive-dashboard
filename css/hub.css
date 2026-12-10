@@ -438,6 +438,75 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .mat__go { grid-area: go; color: var(--color-text-dim); font-size: 1.35rem; transition: color 0.2s ease; }
 .mat:hover .mat__go { color: var(--color-peach); }
 
+/* the recording's chapters, folded under the tiles: a row leads to its moment */
+.chapters {
+  margin-top: var(--space-sm);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.chapters__toggle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem var(--space-xs);
+  padding: 0.9rem 3.25rem 0.9rem 1.25rem;
+  position: relative;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  list-style: none;
+}
+.chapters__toggle::-webkit-details-marker { display: none; }
+.chapters__label { font-family: var(--font-heading); font-weight: 700; font-size: 1.05rem; line-height: 1.3; }
+.chapters__count {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--color-text-dim);
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+}
+.chapters__chevron {
+  position: absolute;
+  top: 50%;
+  right: 1.25rem;
+  margin-top: -0.65rem;
+  font-size: 1.3rem;
+  color: var(--color-text-dim);
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+.chapters__toggle:hover .chapters__chevron { color: var(--color-peach); }
+.chapters[open] .chapters__chevron { transform: rotate(180deg); }
+.chapters[open] .chapters__toggle { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+/* two columns read top to bottom, as a table of contents does */
+.chapters__list {
+  columns: 2;
+  column-gap: var(--space-lg);
+  padding: var(--space-xs) var(--space-xs) var(--space-sm);
+  border-top: 1px solid var(--color-border);
+}
+.chapters__list li { break-inside: avoid; }
+.chapters__row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--space-sm);
+  align-items: baseline;
+  align-content: center;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  line-height: 1.45;
+  text-decoration: none;
+  transition: background 0.2s ease;
+}
+a.chapters__row:hover { background: rgba(255, 119, 21, 0.06); }
+a.chapters__row:hover .chapters__title { color: var(--color-peach); }
+.chapters__t {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--color-peach);
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+}
+
 /* ---------- recap: what was covered, beside the short video ---------- */
 .brief {
   display: grid;
@@ -1089,6 +1158,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .mat__icon { flex: none; width: 52px; height: 52px; font-size: 1.5rem; }
   .mat__text { flex: 1; }
   .mat__title { font-size: 1.1rem; }
+  .chapters { margin-top: var(--space-xs); }
 }
 
 
@@ -1117,6 +1187,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .lesson { padding: var(--space-sm); border-radius: var(--radius-lg); }
   .block { margin-top: var(--space-md); padding-top: var(--space-md); }
   .block__title { font-size: 1.2rem; margin-bottom: var(--space-sm); }
+  .chapters__toggle { min-height: 52px; padding: 0.75rem 3rem 0.75rem 1rem; align-content: center; }
+  .chapters__chevron { right: 1rem; }
+  .chapters__list { columns: auto; padding: 0.25rem 0.25rem var(--space-xs); }
+  /* a row is a finger's width tall */
+  .chapters__row { min-height: 40px; grid-template-columns: 4.25rem minmax(0, 1fr); gap: 0.75rem; padding: 0.35rem 0.75rem; }
   .extra__pic { aspect-ratio: 16 / 10; }
   .extra__title { font-size: 1.15rem; }
   .chat__thread { gap: 0.5rem; }

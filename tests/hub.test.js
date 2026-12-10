@@ -7,6 +7,7 @@ const {
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
   parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
+  timecodeSeconds, momentUrl, chapterCount,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -540,6 +541,123 @@ test('renderLesson: nothing in the data can inject markup', () => {
   assert.ok(!html.includes('<img'));
   assert.ok(!html.includes('<b>'));
   assert.ok(!html.includes('<i>'));
+});
+
+test('timecodeSeconds: hours, minutes and seconds of a recording → seconds', () => {
+  assert.equal(timecodeSeconds('00:46:52'), 2812);
+  assert.equal(timecodeSeconds('02:30:00'), 9000);
+  assert.equal(timecodeSeconds('1:02:03'), 3723);
+  assert.equal(timecodeSeconds('46:52'), 2812);
+  assert.equal(timecodeSeconds('00:00'), 0);
+  assert.equal(timecodeSeconds(' 00:01:05 '), 65);
+});
+
+test('timecodeSeconds: anything that is not a time of the recording → null', () => {
+  for (const odd of ['', '46', '00:61:00', '00:10:75', '75:30', '1:2:3', 'полчаса', '00:46:52; x', null, undefined]) {
+    assert.equal(timecodeSeconds(odd), null, String(odd));
+  }
+});
+
+test('momentUrl: a YouTube link of either kind gets t in seconds, the rest of the link stays', () => {
+  assert.equal(momentUrl('https://youtu.be/abc123', 2812), 'https://youtu.be/abc123?t=2812');
+  assert.equal(momentUrl('https://youtu.be/abc123?si=Xy_1', 65), 'https://youtu.be/abc123?si=Xy_1&t=65');
+  assert.equal(momentUrl('https://www.youtube.com/watch?v=abc123&list=PL1', 2812),
+    'https://www.youtube.com/watch?v=abc123&list=PL1&t=2812');
+  assert.equal(momentUrl('https://youtube.com/watch?v=abc123', 0), 'https://youtube.com/watch?v=abc123&t=0');
+  assert.equal(momentUrl('https://m.youtube.com/watch?v=abc123#top', 10), 'https://m.youtube.com/watch?v=abc123&t=10#top');
+});
+
+test('momentUrl: a time already in the link gives way to the chapter\'s', () => {
+  assert.equal(momentUrl('https://www.youtube.com/watch?v=abc123&t=90s', 2812), 'https://www.youtube.com/watch?v=abc123&t=2812');
+});
+
+test('momentUrl: not YouTube, not http(s) or no time — null', () => {
+  assert.equal(momentUrl('https://vimeo.com/123', 60), null);
+  assert.equal(momentUrl('https://notyoutube.com/watch?v=abc', 60), null);
+  assert.equal(momentUrl('https://youtube.com.example.org/watch?v=abc', 60), null);
+  assert.equal(momentUrl('javascript:alert(1)//youtu.be/x', 60), null);
+  assert.equal(momentUrl('https://youtu.be/abc', null), null);
+  assert.equal(momentUrl(undefined, 60), null);
+});
+
+test('chapterCount: the word agrees with the number — 1 глава, 2 главы, 5 глав', () => {
+  const said = [1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 28, 101, 111].map(chapterCount);
+  assert.deepEqual(said, ['1 глава', '2 главы', '4 главы', '5 глав', '11 глав', '12 глав', '14 глав',
+    '21 глава', '22 главы', '25 глав', '28 глав', '101 глава', '111 глав']);
+});
+
+const withChapters = (extra = {}) => ({
+  n: 3,
+  title: 'Третий',
+  materials: [
+    { type: 'slides', title: 'Презентация', url: 'https://www.figma.com/deck/x' },
+    { type: 'video', title: 'Запись', url: 'https://youtu.be/rec?si=s1' },
+  ],
+  chapters: [
+    { t: '00:00:00', title: 'Начало' },
+    { t: '00:46:52', title: 'Git <и> история' },
+    { t: '1:02:52', title: 'Push и pull' },
+  ],
+  ...extra,
+});
+
+test('renderLesson: the chapters fold under the tiles, inside the materials', () => {
+  const html = renderLesson(withChapters({ homework: { text: 'Сделай' } }), {}, BASE);
+  const mats = html.indexOf('class="mats"');
+  const folded = html.indexOf('<details class="chapters">');
+  const next = html.indexOf('block__title">Домашка');
+  assert.ok(mats > 0 && folded > mats && next > folded);
+  assert.ok(!/<details class="chapters" open/.test(html));
+  assert.ok(/<summary class="chapters__toggle">[\s\S]*Оглавление записи[\s\S]*· 3 главы[\s\S]*<\/summary>/.test(html));
+});
+
+test('renderLesson: a chapter leads to its moment of the recording, in a new tab', () => {
+  const html = renderLesson(withChapters(), {}, BASE);
+  assert.ok(html.includes('<a class="chapters__row" href="https://youtu.be/rec?si=s1&amp;t=2812" target="_blank" rel="noopener noreferrer">'));
+  assert.ok(html.includes('href="https://youtu.be/rec?si=s1&amp;t=0"'));
+  assert.ok(html.includes('href="https://youtu.be/rec?si=s1&amp;t=3772"'));
+  assert.ok(html.includes('<span class="chapters__t">00:46:52</span><span class="chapters__title">Git &lt;и&gt; история</span>'));
+});
+
+test('renderLesson: no recording, or one that is not on YouTube — the chapters are plain text', () => {
+  const vimeo = renderLesson(withChapters({ materials: [{ type: 'video', title: 'Запись', url: 'https://vimeo.com/1' }] }), {}, BASE);
+  const none = renderLesson(withChapters({ materials: [{ type: 'text', title: 'Расшифровка', file: 'lesson-3-transcript.md' }] }), {}, BASE);
+  for (const html of [vimeo, none]) {
+    assert.ok(html.includes('<details class="chapters">'));
+    assert.equal((html.match(/<span class="chapters__row">/g) || []).length, 3);
+    assert.ok(!html.includes('<a class="chapters__row"'));
+  }
+});
+
+test('renderLesson: the first video with a link is the recording the chapters point into', () => {
+  const html = renderLesson(withChapters({
+    materials: [
+      { type: 'video', title: 'Файлом', file: 'lesson-3-recap.mp4' },
+      { type: 'video', title: 'Запись', url: 'https://www.youtube.com/watch?v=first' },
+      { type: 'video', title: 'Ещё одна', url: 'https://youtu.be/second' },
+    ],
+  }), {}, BASE);
+  assert.ok(html.includes('href="https://www.youtube.com/watch?v=first&amp;t=2812"'));
+  assert.ok(!html.includes('second&amp;t='));
+});
+
+test('renderLesson: no chapters — no table of contents; a chapter without a time or a title is left out', () => {
+  assert.ok(!renderLesson(withChapters({ chapters: undefined }), {}, BASE).includes('chapters'));
+  assert.ok(!renderLesson(withChapters({ chapters: [] }), {}, BASE).includes('chapters'));
+  assert.ok(!renderLesson(withChapters({ chapters: 'нет' }), {}, BASE).includes('chapters'));
+  const html = renderLesson(withChapters({
+    chapters: [{ t: '00:10:00', title: 'Есть' }, { t: 'потом', title: 'Без времени' }, { t: '00:20:00', title: ' ' }, null],
+  }), {}, BASE);
+  assert.ok(html.includes('· 1 глава'));
+  assert.equal((html.match(/class="chapters__row"/g) || []).length, 1);
+  assert.ok(!html.includes('Без времени'));
+});
+
+test('renderLesson: chapters with no tiles still get the materials block', () => {
+  const html = renderLesson(withChapters({ materials: [] }), {}, BASE);
+  assert.ok(html.includes('block__title">Материалы'));
+  assert.ok(!html.includes('class="mats"'));
+  assert.ok(html.includes('<details class="chapters">'));
 });
 
 const race = {
