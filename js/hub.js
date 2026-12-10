@@ -128,36 +128,68 @@
     return match ? match[0] : null;
   }
 
+  // A load that hangs on a poor mobile network gives up after this long and offers to try again
+  const LOAD_MS = 15000;
+
+  /** The promise, or a failure once `ms` have passed without an answer */
+  function within(promise, ms) {
+    let timer;
+    const late = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+    });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  }
+
   /**
    * Tries the keys in turn; fetchHub(key) answers as fetch does. A key opens
    * the hub (ok), is refused — 403 or 404, the link is dead — or fails: the
-   * network, any other status, broken JSON. The result is the first ok;
-   * otherwise failed if any key failed, so a flaky network never passes for
-   * a dead link; otherwise denied; none without keys. `denied` lists the
-   * refused keys: only those are safe to forget.
+   * network, no answer in time, any other status, broken JSON. A refusal moves
+   * on to the next key; a failure ends the search, so a flaky network never
+   * passes for a dead link and the link of a new cohort never falls back to
+   * the remembered hub of an old one. `cause` of a failure: server (it answered
+   * with an error) or network. `denied` lists the refused keys: only those are
+   * safe to forget; none without keys.
    */
-  async function findHub(keys, fetchHub) {
+  async function findHub(keys, fetchHub, wait = LOAD_MS) {
     const denied = [];
-    let failed = false;
-    let error = null;
+    const read = async key => {
+      const response = await fetchHub(key);
+      if (response.status === 403 || response.status === 404) return { refused: true };
+      if (!response.ok) return { status: response.status };
+      return { hub: await response.json() };
+    };
     for (const key of keys) {
+      let got;
       try {
-        const response = await fetchHub(key);
-        if (response.status === 403 || response.status === 404) {
-          denied.push(key);
-          continue;
-        }
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const hub = await response.json();
-        if (hub && typeof hub === 'object' && Array.isArray(hub.lessons)) return { status: 'ok', key, hub, denied };
-        throw new Error('hub.json has no lessons');
-      } catch (reason) {
-        failed = true;
-        error = reason;
+        got = await within(read(key), wait);
+      } catch (error) {
+        return { status: 'failed', cause: 'network', denied, error };
       }
+      if (got.refused) {
+        denied.push(key);
+        continue;
+      }
+      if (got.status) return { status: 'failed', cause: 'server', denied, error: new Error(`HTTP ${got.status}`) };
+      const { hub } = got;
+      if (hub && typeof hub === 'object' && Array.isArray(hub.lessons)) return { status: 'ok', key, hub, denied };
+      return { status: 'failed', cause: 'server', denied, error: new Error('hub.json has no lessons') };
     }
-    if (failed) return { status: 'failed', denied, error };
     return { status: denied.length ? 'denied' : 'none', denied };
+  }
+
+  /**
+   * What a load leaves on the device: the keys to forget — refused ones only, a
+   * failed load forgets nothing — the key to remember and whether the link's key
+   * may leave the address: once it opened the hub or was refused, never while it
+   * merely failed, so a reload tries it again
+   */
+  function settleKeys(found, fromLink) {
+    const ok = found.status === 'ok';
+    return {
+      forget: found.denied.slice(),
+      remember: ok ? found.key : null,
+      hide: ok && (!fromLink || fromLink === found.key || found.denied.includes(fromLink)),
+    };
   }
 
   /** "2026-12-08" → "8 декабря" (short: "8 дек") */
@@ -220,6 +252,15 @@
       get: () => storage.getItem(name) || null,
       set: id => storage.setItem(name, id ? String(id) : null),
     };
+  }
+
+  /**
+   * A refused key leaves the device whole: the remembered key, when it is this one,
+   * and every record named after it. `storage` reads and writes as writeStored does
+   */
+  function forgetKey(storage, key) {
+    if (storage.getItem(STORE_KEY) === key) storage.setItem(STORE_KEY, null);
+    [STORE_LESSON, STORE_LATEST, STORE_ME].forEach(name => storage.setItem(`${name}:${key}`, null));
   }
 
   /** Why a locked tab does not open: up to the day of its call — when it will; after it — the recording is on its way */
@@ -1024,10 +1065,11 @@
 
   const TROUBLES = {
     failed: ['Материалы не загрузились', 'Похоже, подвела сеть. Проверь интернет и&nbsp;попробуй ещё&nbsp;раз'],
+    server: ['Материалы не загрузились', 'Сервер ответил ошибкой&nbsp;— попробуй ещё раз через&nbsp;минуту'],
     broken: ['Страница не собралась', 'Материалы загрузились, но&nbsp;что-то сломалось на&nbsp;странице. Напиши мне&nbsp;— починю'],
   };
 
-  /** Trouble on the way, not a dead link: the load failed or the page did not build; the key stays */
+  /** Trouble on the way, not a dead link: the network or the server failed, or the page did not build; the key stays */
   function renderTrouble(kind) {
     const [title, text] = TROUBLES[kind] || TROUBLES.failed;
     return `
@@ -1489,9 +1531,10 @@
           return;
         }
         main.innerHTML = waiting;
+        // The focus lands where the page now is: the retry again, else the lesson tabs or the gate's link
         open().then(() => {
-          const again = main.querySelector('[data-retry]');
-          if (again) again.focus();
+          const target = main.querySelector('[data-retry], .tab[aria-selected="true"], .gate__card a');
+          if (target) target.focus({ preventScroll: true });
         });
       });
     };
@@ -1500,12 +1543,13 @@
       const stored = readStored(STORE_KEY);
       const found = await findHub(keyCandidates(fromLink, stored),
         key => fetch(`./live/hub/${key}/hub.json`, { cache: 'no-cache' }));
-      // Only a refusal says the remembered key is dead; a failed load keeps it
-      if (stored && found.denied.includes(stored)) writeStored(STORE_KEY, null);
+      const settled = settleKeys(found, fromLink);
+      // Only a refusal says a key is dead; a failed load keeps it
+      settled.forget.forEach(key => forgetKey({ getItem: readStored, setItem: writeStored }, key));
 
       if (found.status === 'failed') {
         console.warn('Hub failed to load:', found.error);
-        trouble('failed');
+        trouble(found.cause === 'server' ? 'server' : 'failed');
         return;
       }
       if (found.status !== 'ok') {
@@ -1519,11 +1563,9 @@
         trouble('broken');
         return;
       }
-      writeStored(STORE_KEY, found.key);
-      // The key leaves the address only once it is surely remembered; a link
-      // key that merely failed stays too, so a reload tries it again
-      const linkSettled = !fromLink || fromLink === found.key || found.denied.includes(fromLink);
-      if (linkSettled && readStored(STORE_KEY) === found.key) hideKey(params);
+      writeStored(STORE_KEY, settled.remember);
+      // The key leaves the address only once it is surely remembered
+      if (settled.hide && readStored(STORE_KEY) === found.key) hideKey(params);
     };
 
     await open();
@@ -1537,6 +1579,7 @@
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
     parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
     timecodeSeconds, momentUrl, chapterCount,
+    settleKeys, forgetKey,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

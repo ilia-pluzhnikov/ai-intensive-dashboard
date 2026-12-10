@@ -10,7 +10,9 @@ const {
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
   parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
   timecodeSeconds, momentUrl, chapterCount,
+  settleKeys, forgetKey, linkFromAddress, localDays, moscowClock,
 } = require('../js/hub.js');
+const Race = require('../js/race.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
 const BASE = `./live/hub/${KEY}/`;
@@ -94,7 +96,66 @@ test('findHub: 503 is a failure, not a refusal — the key is not reported', asy
 test('findHub: a network error is a failure', async () => {
   const found = await findHub([KEY], async () => { throw new TypeError('Failed to fetch'); });
   assert.equal(found.status, 'failed');
+  assert.equal(found.cause, 'network');
   assert.deepEqual(found.denied, []);
+});
+
+test('findHub: a server error and the network read apart, so the note blames the right one', async () => {
+  assert.equal((await findHub([KEY], fetcher({ [KEY]: answer(500) }))).cause, 'server');
+  assert.equal((await findHub([KEY], fetcher({ [KEY]: answer(200, { lessons: 'нет' }) }))).cause, 'server');
+  assert.equal((await findHub([KEY], fetcher({ [KEY]: answer(200, '{"lessons": [') }))).cause, 'network');
+});
+
+test('findHub: a key that fails ends the search — the link of a new cohort never falls back to the old hub', async () => {
+  const asked = [];
+  const found = await findHub([KEY, OTHER], async key => {
+    asked.push(key);
+    return key === KEY ? answer(503)() : answer(200, HUB)();
+  });
+  assert.equal(found.status, 'failed');
+  assert.deepEqual(asked, [KEY]);
+});
+
+test('findHub: no answer in time is a failure, so the page offers to try again', async () => {
+  const started = Date.now();
+  const found = await findHub([KEY, OTHER], () => new Promise(() => {}), 30);
+  assert.equal(found.status, 'failed');
+  assert.equal(found.cause, 'network');
+  assert.ok(Date.now() - started < 1000);
+  const body = await findHub([KEY], async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) }), 30);
+  assert.equal(body.status, 'failed');
+});
+
+test('settleKeys: only a refusal forgets a key; the link leaves the address once it opened or was refused', () => {
+  const ok = { status: 'ok', key: KEY, hub: HUB, denied: [] };
+  assert.deepEqual(settleKeys(ok, KEY), { forget: [], remember: KEY, hide: true });
+  assert.deepEqual(settleKeys(ok, null), { forget: [], remember: KEY, hide: true });
+  // the link is dead, the remembered key still opens its hub
+  assert.deepEqual(settleKeys({ status: 'ok', key: OTHER, hub: HUB, denied: [KEY] }, KEY),
+    { forget: [KEY], remember: OTHER, hide: true });
+  // a failed load forgets nothing, remembers nothing and leaves the link for a reload
+  assert.deepEqual(settleKeys({ status: 'failed', denied: [], error: new Error('x') }, KEY),
+    { forget: [], remember: null, hide: false });
+  assert.deepEqual(settleKeys({ status: 'denied', denied: [KEY, OTHER] }, KEY),
+    { forget: [KEY, OTHER], remember: null, hide: false });
+  assert.deepEqual(settleKeys({ status: 'none', denied: [] }, null), { forget: [], remember: null, hide: false });
+});
+
+test('forgetKey: a refused key leaves the device whole — the key and every record named after it', () => {
+  const store = new Map([
+    ['hub-key', KEY], [`hub-lesson:${KEY}`, '3'], [`hub-latest:${KEY}`, '3'], [`hub-me:${KEY}`, 'ann'],
+    [`hub-lesson:${OTHER}`, '2'],
+  ]);
+  const storage = {
+    getItem: name => (store.has(name) ? store.get(name) : null),
+    setItem: (name, value) => (value ? store.set(name, value) : store.delete(name)),
+  };
+  forgetKey(storage, KEY);
+  assert.deepEqual([...store.keys()], [`hub-lesson:${OTHER}`]);
+  // another hub's key stays remembered when a link of a dead one is refused
+  store.set('hub-key', OTHER);
+  forgetKey(storage, KEY);
+  assert.equal(store.get('hub-key'), OTHER);
 });
 
 test('findHub: broken JSON or a body that is not a hub is a failure', async () => {
@@ -134,6 +195,14 @@ test('renderTrouble: a failed load and a broken page both offer to try again', (
     assert.ok(html.includes('class="gate__card"'));
     assert.ok(/<button class="btn[^"]*" type="button" data-retry>Повторить<\/button>/.test(html));
   }
+});
+
+test('renderTrouble: a server that answered with an error is not the student\'s network', () => {
+  const html = renderTrouble('server');
+  assert.ok(html.includes('Материалы не загрузились'));
+  assert.ok(html.includes('Сервер ответил ошибкой'));
+  assert.ok(!html.includes('сеть'));
+  assert.ok(html.includes('data-retry'));
 });
 
 test('formatDate and weekday read an ISO date without timezone shifts', () => {
@@ -1074,6 +1143,17 @@ test('hub.html: nothing in the head waits for Google, the connections are still 
   assert.ok(links.some(link => /rel="preconnect"/.test(link) && link.includes('https://fonts.googleapis.com/')));
   assert.ok(links.some(link => /rel="preconnect"/.test(link) && link.includes('https://fonts.gstatic.com/')));
   assert.ok(!/\son[a-z]+=/i.test(html), 'no inline handlers');
+});
+
+test('hub.html: the line while the materials load is a status a screen reader hears', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+  assert.ok(html.includes('<p class="hub-wait" role="status">Открываю материалы…</p>'));
+});
+
+test('css: on a phone the buttons of the gate and of trouble are a finger tall', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'hub.css'), 'utf8');
+  const phone = css.slice(css.indexOf('@media (max-width: 768px)'), css.indexOf('@media (max-width: 480px)'));
+  assert.ok(/\.gate__card \.btn \{[^}]*min-height: 44px/.test(phone));
 });
 
 test('hub.html: the content policy comes first in the head and allows only what the page uses', () => {

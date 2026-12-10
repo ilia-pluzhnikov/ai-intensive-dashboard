@@ -1368,6 +1368,8 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   /* after the end the dragon stands at 90%: both words do not fit, the finish keeps its flag */
   .race__track.is-over .race__tag-text { display: none; }
   .text-btn { min-height: 40px; }
+  /* «Повторить» and the way to the race: a target a finger can hit */
+  .gate__card .btn { min-height: 44px; }
   .site-footer a { display: inline-flex; align-items: center; min-height: 40px; }
 }
 
