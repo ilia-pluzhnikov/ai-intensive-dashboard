@@ -4,8 +4,10 @@
  * The hub is private. Its data lives in the bucket at live/hub/<key>/hub.json
  * (files next to it, in files/), and the key arrives in the link: ?k=<key>.
  * Without a working key the page shows nothing but a note. A key that worked
- * is remembered in localStorage and removed from the address bar, so it never
- * shows on a shared screen. The data is written by tools/hub/hub.py.
+ * is remembered in localStorage and, once it surely is, removed from the
+ * address bar, so it never shows on a shared screen. Only a refusal (403/404)
+ * forgets a key; a failed load offers to try again. The data is written by
+ * tools/hub/hub.py.
  *
  * Lessons are tabs: exactly one is selected, a lesson that has nothing to
  * show yet is locked. The tab you were on is remembered. Homework reads as
@@ -87,6 +89,44 @@
   function keyCandidates(fromLink, stored) {
     const valid = [fromLink, stored].filter(k => typeof k === 'string' && KEY_RE.test(k));
     return [...new Set(valid)];
+  }
+
+  /** ?k= → its leading letters and digits: a dot or a bracket glued on from the chat message is not the key */
+  function keyFromLink(raw) {
+    const match = /^[A-Za-z0-9]+/.exec(raw || '');
+    return match ? match[0] : null;
+  }
+
+  /**
+   * Tries the keys in turn; fetchHub(key) answers as fetch does. A key opens
+   * the hub (ok), is refused — 403 or 404, the link is dead — or fails: the
+   * network, any other status, broken JSON. The result is the first ok;
+   * otherwise failed if any key failed, so a flaky network never passes for
+   * a dead link; otherwise denied; none without keys. `denied` lists the
+   * refused keys: only those are safe to forget.
+   */
+  async function findHub(keys, fetchHub) {
+    const denied = [];
+    let failed = false;
+    let error = null;
+    for (const key of keys) {
+      try {
+        const response = await fetchHub(key);
+        if (response.status === 403 || response.status === 404) {
+          denied.push(key);
+          continue;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const hub = await response.json();
+        if (hub && typeof hub === 'object' && Array.isArray(hub.lessons)) return { status: 'ok', key, hub, denied };
+        throw new Error('hub.json has no lessons');
+      } catch (reason) {
+        failed = true;
+        error = reason;
+      }
+    }
+    if (failed) return { status: 'failed', denied, error };
+    return { status: denied.length ? 'denied' : 'none', denied };
   }
 
   /** "2026-12-08" → "8 декабря" (short: "8 дек") */
@@ -593,14 +633,38 @@
       </section>`;
   }
 
-  function renderGate() {
+  /** No way in: the bucket refused the key (denied) or there is no key at all (none) */
+  function renderGate(reason) {
+    const why = reason === 'denied'
+      ? 'Эта ссылка перестала работать&nbsp;— возьми свежую там&nbsp;же'
+      : 'Открой её оттуда&nbsp;— страница запомнит её на&nbsp;этом&nbsp;устройстве';
     return `
       <section class="gate">
         <div class="container">
           <div class="gate__card">
             <h1>Страница для учеников потока</h1>
-            <p>Материалы открываются по&nbsp;ссылке из&nbsp;чата потока. Если ссылка была, но&nbsp;перестала работать&nbsp;— возьми свежую там&nbsp;же</p>
+            <p>Материалы открываются по&nbsp;ссылке из&nbsp;чата потока. ${why}</p>
             <a class="btn btn--secondary btn--sm" href="./">Посмотреть гонку от&nbsp;дракона</a>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  const TROUBLES = {
+    failed: ['Материалы не загрузились', 'Похоже, подвела сеть. Проверь интернет и&nbsp;попробуй ещё&nbsp;раз'],
+    broken: ['Страница не собралась', 'Материалы загрузились, но&nbsp;что-то сломалось на&nbsp;странице. Напиши мне&nbsp;— починю'],
+  };
+
+  /** Trouble on the way, not a dead link: the load failed or the page did not build; the key stays */
+  function renderTrouble(kind) {
+    const [title, text] = TROUBLES[kind] || TROUBLES.failed;
+    return `
+      <section class="gate">
+        <div class="container">
+          <div class="gate__card">
+            <h1>${title}</h1>
+            <p>${text}</p>
+            <button class="btn btn--primary btn--sm" type="button" data-retry>Повторить</button>
           </div>
         </div>
       </section>`;
@@ -791,33 +855,64 @@
   async function init() {
     const main = document.getElementById('hub');
     if (!main) return;
+    // "Открываю материалы…" from hub.html: it comes back while a retry loads
+    const waiting = main.innerHTML;
     const params = new URLSearchParams(location.search);
-    const stored = readStored(STORE_KEY);
+    const fromLink = keyFromLink(params.get('k'));
 
-    for (const key of keyCandidates(params.get('k'), stored)) {
-      const base = `./live/hub/${key}/`;
-      try {
-        const response = await fetch(`${base}hub.json`, { cache: 'no-cache' });
-        if (!response.ok) {
-          if (key === stored) writeStored(STORE_KEY, null);
-          continue;
+    const trouble = kind => {
+      main.innerHTML = renderTrouble(kind);
+      main.querySelector('[data-retry]').addEventListener('click', () => {
+        // A page that broke while building may hold half of its handlers: start it afresh
+        if (kind === 'broken') {
+          location.reload();
+          return;
         }
-        const hub = await response.json();
-        writeStored(STORE_KEY, key);
-        hideKey(params);
-        mount(main, hub, base, params);
+        main.innerHTML = waiting;
+        open().then(() => {
+          const again = main.querySelector('[data-retry]');
+          if (again) again.focus();
+        });
+      });
+    };
+
+    const open = async () => {
+      const stored = readStored(STORE_KEY);
+      const found = await findHub(keyCandidates(fromLink, stored),
+        key => fetch(`./live/hub/${key}/hub.json`, { cache: 'no-cache' }));
+      // Only a refusal says the remembered key is dead; a failed load keeps it
+      if (stored && found.denied.includes(stored)) writeStored(STORE_KEY, null);
+
+      if (found.status === 'failed') {
+        console.warn('Hub failed to load:', found.error);
+        trouble('failed');
         return;
-      } catch (error) {
-        console.error('Hub failed to load:', error);
       }
-    }
-    main.innerHTML = renderGate();
+      if (found.status !== 'ok') {
+        main.innerHTML = renderGate(found.status);
+        return;
+      }
+      try {
+        mount(main, found.hub, `./live/hub/${found.key}/`, params);
+      } catch (error) {
+        console.error('Hub failed to mount:', error);
+        trouble('broken');
+        return;
+      }
+      writeStored(STORE_KEY, found.key);
+      // The key leaves the address only once it is surely remembered; a link
+      // key that merely failed stays too, so a reload tries it again
+      const linkSettled = !fromLink || fromLink === found.key || found.denied.includes(fromLink);
+      if (linkSettled && readStored(STORE_KEY) === found.key) hideKey(params);
+    };
+
+    await open();
   }
 
   const api = {
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
-    renderUseful,
+    renderUseful, keyFromLink, findHub, renderGate, renderTrouble,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

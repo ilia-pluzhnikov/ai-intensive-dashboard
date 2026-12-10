@@ -5,7 +5,7 @@ const path = require('node:path');
 const {
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
-  renderUseful,
+  renderUseful, keyFromLink, findHub, renderGate, renderTrouble,
 } = require('../js/hub.js');
 
 const KEY = 'Abc123Abc123Abc123Abc1';
@@ -31,6 +31,105 @@ test('keyCandidates: anything that is not a plain key is dropped', () => {
   assert.deepEqual(keyCandidates('../../data', null), []);
   assert.deepEqual(keyCandidates('short', 'has space in it 1234567'), []);
   assert.deepEqual(keyCandidates(null, KEY), [KEY]);
+});
+
+test('keyFromLink: a dot or a bracket glued on from the message is dropped', () => {
+  assert.equal(keyFromLink(KEY), KEY);
+  assert.equal(keyFromLink(`${KEY}.`), KEY);
+  assert.equal(keyFromLink(`${KEY})`), KEY);
+  assert.equal(keyFromLink(`${KEY} — вот`), KEY);
+  assert.equal(keyFromLink('.abc'), null);
+  assert.equal(keyFromLink(''), null);
+  assert.equal(keyFromLink(null), null);
+});
+
+// A fake fetch: every key gets its own answer
+const OTHER = 'Zzz999Zzz999Zzz999Zzz9';
+const answer = (status, body) => () => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => (typeof body === 'string' ? JSON.parse(body) : body),
+});
+const fetcher = answers => async key => {
+  const reply = answers[key];
+  if (!reply) throw new Error(`unexpected key: ${key}`);
+  return reply();
+};
+const HUB = { cohort: 'Поток', lessons: [] };
+
+test('findHub: the first key that answers with a hub opens it', async () => {
+  const found = await findHub([KEY, OTHER], fetcher({ [KEY]: answer(200, HUB) }));
+  assert.equal(found.status, 'ok');
+  assert.equal(found.key, KEY);
+  assert.deepEqual(found.hub, HUB);
+  assert.deepEqual(found.denied, []);
+});
+
+test('findHub: a refused key is reported, the next one still opens the hub', async () => {
+  const found = await findHub([KEY, OTHER], fetcher({ [KEY]: answer(404), [OTHER]: answer(200, HUB) }));
+  assert.equal(found.status, 'ok');
+  assert.equal(found.key, OTHER);
+  assert.deepEqual(found.denied, [KEY]);
+});
+
+test('findHub: 403 and 404 on every key — the link is dead', async () => {
+  const found = await findHub([KEY, OTHER], fetcher({ [KEY]: answer(404), [OTHER]: answer(403) }));
+  assert.equal(found.status, 'denied');
+  assert.deepEqual(found.denied, [KEY, OTHER]);
+});
+
+test('findHub: 503 is a failure, not a refusal — the key is not reported', async () => {
+  const found = await findHub([KEY], fetcher({ [KEY]: answer(503) }));
+  assert.equal(found.status, 'failed');
+  assert.deepEqual(found.denied, []);
+  const mixed = await findHub([KEY, OTHER], fetcher({ [KEY]: answer(404), [OTHER]: answer(500) }));
+  assert.equal(mixed.status, 'failed');
+  assert.deepEqual(mixed.denied, [KEY]);
+});
+
+test('findHub: a network error is a failure', async () => {
+  const found = await findHub([KEY], async () => { throw new TypeError('Failed to fetch'); });
+  assert.equal(found.status, 'failed');
+  assert.deepEqual(found.denied, []);
+});
+
+test('findHub: broken JSON or a body that is not a hub is a failure', async () => {
+  assert.equal((await findHub([KEY], fetcher({ [KEY]: answer(200, '{"lessons": [') }))).status, 'failed');
+  assert.equal((await findHub([KEY], fetcher({ [KEY]: answer(200, { lessons: 'нет' }) }))).status, 'failed');
+  assert.equal((await findHub([KEY], fetcher({ [KEY]: answer(200, null) }))).status, 'failed');
+});
+
+test('findHub: no keys at all — none, and nothing is fetched', async () => {
+  let asked = 0;
+  const found = await findHub([], async () => { asked += 1; });
+  assert.equal(found.status, 'none');
+  assert.deepEqual(found.denied, []);
+  assert.equal(asked, 0);
+});
+
+test('renderGate: a dead link and no link at all read differently, both lead to the race', () => {
+  const dead = renderGate('denied');
+  const none = renderGate('none');
+  assert.ok(dead.includes('Эта ссылка перестала работать'));
+  assert.ok(none.includes('Открой её оттуда'));
+  assert.ok(!none.includes('перестала'));
+  for (const html of [dead, none]) {
+    assert.ok(html.includes('class="gate__card"'));
+    assert.ok(html.includes('Посмотреть гонку от&nbsp;дракона'));
+  }
+});
+
+test('renderTrouble: a failed load and a broken page both offer to try again', () => {
+  const failed = renderTrouble('failed');
+  const broken = renderTrouble('broken');
+  assert.ok(failed.includes('Материалы не загрузились'));
+  assert.ok(failed.includes('Похоже, подвела сеть'));
+  assert.ok(broken.includes('Страница не собралась'));
+  assert.ok(broken.includes('Напиши мне&nbsp;— починю'));
+  for (const html of [failed, broken]) {
+    assert.ok(html.includes('class="gate__card"'));
+    assert.ok(/<button class="btn[^"]*" type="button" data-retry>Повторить<\/button>/.test(html));
+  }
 });
 
 test('formatDate and weekday read an ISO date without timezone shifts', () => {

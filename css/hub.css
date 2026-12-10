@@ -1018,6 +1018,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 }
 .gate__card h1 { font-size: 1.5rem; }
 .gate__card p { color: var(--color-text-dim); max-width: 46ch; margin: 0 auto var(--space-md); }
+/* the line in hub.html until the data answers: quiet, where the gate card would stand */
+.hub-wait { margin: 0; padding: var(--space-2xl) 0; text-align: center; color: var(--color-text-dim); }
 
 /* ---------- footer ---------- */
 .site-footer {
