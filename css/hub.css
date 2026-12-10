@@ -753,6 +753,42 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
 }
 .chat__none { color: var(--color-text-dim); margin: 0; }
 
+/* ---------- what of the lesson counts in the race: a short list under the homework ---------- */
+.tasks__list {
+  max-width: 760px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.task {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.7rem 1rem;
+  line-height: 1.45;
+}
+.task + .task { border-top: 1px solid var(--color-border); }
+/* the spot for a mark of the student's own, as tall as the first line; until then a quiet dot */
+.task__mark { align-self: start; display: grid; place-items: center; height: 1.45em; }
+.task__mark:empty::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-border-hover);
+}
+.task__title { min-width: 0; overflow-wrap: anywhere; }
+.task__meta { display: inline-flex; align-items: baseline; gap: var(--space-xs); white-space: nowrap; }
+.task__pts {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 0.875rem;
+  color: var(--color-peach);
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+}
+.tasks__note { margin: var(--space-sm) 0 0; font-size: 0.8125rem; line-height: 1.45; color: var(--color-text-dim); }
+
 /* ---------- progress: the dragon race, drawn in the site's own style ---------- */
 .race {
   --gutter: 28px;   /* room for half an avatar at 0% and at 100% */
@@ -1201,6 +1237,8 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   .steps__n { width: 24px; height: 24px; font-size: 0.75rem; }
   .chat__reply { padding: var(--space-sm); }
   .chat__reply .btn { min-height: 48px; }
+  .task { gap: 0.6rem; padding: 0.65rem 0.75rem; font-size: 0.95rem; }
+  .tasks__note { margin-top: var(--space-xs); }
 
   .race { --gutter: 20px; --avatar: 32px; --rig-w: 112px; padding: var(--space-sm) 0.75rem; border-radius: var(--radius-lg); }
   .race .student-marker { gap: 0.5rem; }

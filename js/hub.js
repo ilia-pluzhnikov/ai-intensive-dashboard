@@ -813,6 +813,53 @@
     return Boolean(ours && theirs) && ours !== theirs;
   }
 
+  /**
+   * What of lesson N counts in the race: the tasks of the homework sections
+   * after its call ("after": "call-N"; a call may have more than one), in the
+   * order of the data. Titles as they are, ★ included; points always a number
+   */
+  function lessonTasks(data, n) {
+    const after = `call-${Number(n)}`;
+    const tasks = [];
+    (Array.isArray(data && data.weeks) ? data.weeks : []).forEach(week => {
+      ((week && week.sections) || []).forEach(section => {
+        if (!section || section.type !== 'homework' || section.after !== after) return;
+        (section.tasks || []).forEach(task => {
+          if (!task || task.id === undefined || task.id === null || task.id === '') return;
+          const points = Number(task.points);
+          tasks.push({
+            id: String(task.id),
+            title: String(task.title || ''),
+            points: Number.isFinite(points) ? points : 0,
+            optional: Boolean(task.optional),
+          });
+        });
+      });
+    });
+    return tasks;
+  }
+
+  /**
+   * The lesson's tasks under its homework: what the teacher checks off. Each row
+   * carries the task's id and keeps a spot on the left for a mark of the student's own
+   */
+  function renderTasks(tasks) {
+    if (!tasks.length) return '';
+    const rows = tasks.map(task => `
+          <li class="task" data-task="${esc(task.id)}">
+            <span class="task__mark" aria-hidden="true"></span>
+            <span class="task__title">${esc(task.title)}</span>
+            <span class="task__meta">${task.optional ? '<span class="kind-label">бонус</span>' : ''}<span class="task__pts">+${Number(task.points) || 0}</span></span>
+          </li>`).join('');
+    return `
+      <section class="block tasks">
+        <h4 class="block__title">В зачёт гонки</h4>
+        <ul class="tasks__list">${rows}
+        </ul>
+        <p class="tasks__note">Отмечает Илья после проверки сдачи</p>
+      </section>`;
+  }
+
   /** Useful: cards with a cover when the hub has a picture for them, plain text cards otherwise */
   function renderUseful(useful, base) {
     const cards = (useful || []).filter(u => URL_RE.test(u.url || '')).map(u => {
@@ -999,6 +1046,17 @@
       history.replaceState(null, '', `${location.pathname}${location.search}${n ? `#lesson-${Number(n)}` : ''}`);
     };
 
+    // The race's tasks of the lesson join its panel, under the homework, once the race
+    // data is here: the panel never waits for them. A newer panel makes an older answer stale
+    let tasksTurn = 0;
+    const showTasks = n => {
+      const turn = ++tasksTurn;
+      loadRace().then(data => {
+        if (turn !== tasksTurn || !data || otherCohort(hub.cohort, data.cohort)) return;
+        panel.insertAdjacentHTML('beforeend', renderTasks(lessonTasks(data, n)));
+      });
+    };
+
     const select = n => {
       const lesson = byNumber(n);
       if (!lesson || !isOpen(lesson)) return false;
@@ -1008,6 +1066,7 @@
         tab.tabIndex = on ? 0 : -1;
       });
       panel.innerHTML = renderLesson(lesson, hub, base);
+      showTasks(lesson.n);
       panel.setAttribute('aria-labelledby', `tab-${Number(lesson.n)}`);
       hint.textContent = '';
       memory.remember(lesson.n);
@@ -1061,6 +1120,7 @@
     });
 
     if (selected) memory.remember(selected);
+    if (selected) showTasks(selected);
     if (linked && Number(linked) === selected) section.scrollIntoView();
     else if (linked) {
       if (explain(linked)) section.scrollIntoView();
@@ -1226,6 +1286,7 @@
   }
 
   const api = {
+    lessonTasks, renderTasks,
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,

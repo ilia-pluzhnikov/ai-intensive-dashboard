@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  lessonTasks, renderTasks,
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
@@ -746,6 +747,71 @@ test('otherCohort: only two names that differ make the race someone else\'s', ()
   assert.equal(otherCohort('', 'Поток #10'), false);
   assert.equal(otherCohort(undefined, 'Поток #10'), false);
   assert.equal(otherCohort('Поток #9', undefined), false);
+});
+
+// Race data as the admin writes it: a call, then the homework after it; one call may have two such sections
+const scored = {
+  weeks: [
+    { week: 1, sections: [
+      { type: 'call', id: 'call-1', tasks: [{ id: 'call-1-present', title: 'Присутствие', points: 1 }] },
+      { type: 'homework', after: 'call-1', tasks: [
+        { id: 'acc', title: 'Аккаунт создан', points: 1 },
+        { id: 'idea', title: '★ Идея сформулирована', points: '2' },
+      ] },
+      { type: 'homework', after: 'call-2', tasks: [{ id: 'md', title: 'Файл инструкций', points: 2, optional: true }] },
+    ] },
+    { week: 2, sections: [
+      { type: 'homework', after: 'call-1', tasks: [{ id: 'late', title: 'Ещё одно', points: 'много' }, { title: 'Без id', points: 1 }] },
+      { type: 'homework', title: 'Без созвона', tasks: [{ id: 'free', title: 'Лимиты', points: 4 }] },
+      { type: 'homework', after: 'call-11', tasks: [{ id: 'eleven', title: 'Одиннадцатый', points: 1 }] },
+    ] },
+  ],
+};
+
+test('lessonTasks: the homework sections after call N, in order, across weeks and sections', () => {
+  assert.deepEqual(lessonTasks(scored, 1), [
+    { id: 'acc', title: 'Аккаунт создан', points: 1, optional: false },
+    { id: 'idea', title: '★ Идея сформулирована', points: 2, optional: false },
+    { id: 'late', title: 'Ещё одно', points: 0, optional: false },
+  ]);
+  assert.deepEqual(lessonTasks(scored, '2'), [{ id: 'md', title: 'Файл инструкций', points: 2, optional: true }]);
+  assert.deepEqual(lessonTasks(scored, 11).map(task => task.id), ['eleven']);
+});
+
+test('lessonTasks: the call itself, a section after no call, another lesson — none of them count', () => {
+  const ids = lessonTasks(scored, 1).map(task => task.id);
+  assert.ok(!ids.includes('call-1-present'));
+  assert.ok(!ids.includes('free'));
+  assert.ok(!ids.includes('eleven'));
+  assert.deepEqual(lessonTasks(scored, 3), []);
+});
+
+test('lessonTasks: no data or odd data — no tasks, nothing thrown', () => {
+  assert.deepEqual(lessonTasks(null, 1), []);
+  assert.deepEqual(lessonTasks({}, 1), []);
+  assert.deepEqual(lessonTasks({ weeks: 'нет' }, 1), []);
+  assert.deepEqual(lessonTasks({ weeks: [null, { sections: [null, { type: 'homework', after: 'call-1', tasks: [null] }] }] }, 1), []);
+});
+
+test('renderTasks: a heading, a row per task with its id and points, a bonus mark on the optional ones', () => {
+  const html = renderTasks(lessonTasks(scored, 1).concat(lessonTasks(scored, 2)));
+  assert.ok(html.includes('<h4 class="block__title">В зачёт гонки</h4>'));
+  assert.equal((html.match(/<li class="task" data-task="/g) || []).length, 4);
+  assert.equal((html.match(/<span class="task__mark" aria-hidden="true"><\/span>/g) || []).length, 4);
+  assert.ok(/data-task="idea">[\s\S]*★ Идея сформулирована[\s\S]*<span class="task__pts">\+2<\/span>/.test(html));
+  assert.equal((html.match(/>бонус</g) || []).length, 1);
+  assert.ok(/data-task="md">[\s\S]*>бонус</.test(html));
+  assert.ok(html.includes('<p class="tasks__note">Отмечает Илья после проверки сдачи</p>'));
+});
+
+test('renderTasks: no tasks — no block at all', () => {
+  assert.equal(renderTasks([]), '');
+});
+
+test('renderTasks: nothing from the race data can inject markup', () => {
+  const html = renderTasks([{ id: '"><img src=x onerror=alert(1)>', title: '<b>Задание</b>', points: '<i>5</i>', optional: false }]);
+  assert.ok(!html.includes('<img') && !html.includes('<b>') && !html.includes('<i>'));
+  assert.ok(html.includes('&lt;b&gt;Задание&lt;/b&gt;'));
 });
 
 test('renderDragon: every part of the rig has its layer file and its rule in the generated css', () => {
