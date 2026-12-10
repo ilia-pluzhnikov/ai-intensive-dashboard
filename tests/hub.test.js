@@ -355,16 +355,44 @@ test('nextLesson: a device in UTC+10 past its midnight still sees the call of th
   assert.equal(nextLesson(lessons, moscowNow(new Date('2026-12-09T09:30:00+10:00')), CALL), 4);
 });
 
-test('callHeading: the day of the call says today, then that it is on', () => {
+test('callHeading: the day of the call says today, then that it is on; the date names the day once', () => {
   const lesson = lessons[3];
   assert.deepEqual(callHeading(lesson, msk('2026-12-09', '12:00'), CALL),
     { label: 'Следующий созвон', date: 'Пт, 11 декабря' });
   assert.deepEqual(callHeading(lesson, msk('2026-12-11', '10:00'), CALL),
-    { label: 'Сегодня созвон', date: 'Сегодня, 11 декабря' });
+    { label: 'Сегодня созвон', date: 'Пт, 11 декабря' });
   assert.deepEqual(callHeading(lesson, msk('2026-12-11', '17:00'), CALL),
-    { label: 'Созвон идёт сейчас', date: 'Сегодня, 11 декабря' });
+    { label: 'Созвон идёт сейчас', date: 'Пт, 11 декабря' });
   assert.deepEqual(callHeading(lesson, msk('2026-12-11', '18:00'), null),
-    { label: 'Сегодня созвон', date: 'Сегодня, 11 декабря' });
+    { label: 'Сегодня созвон', date: 'Пт, 11 декабря' });
+});
+
+test('callHeading: "today" only when the call falls on the device\'s own day', () => {
+  const lesson = lessons[3];
+  // New York, Thursday the 10th, 18:00: Moscow already has the 11th, the call is tomorrow morning here
+  const west = localDays('2026-12-11', CALL, new Date('2026-12-10T18:00:00-05:00'), () => -5 * 60);
+  assert.deepEqual(callHeading(lesson, moscowNow(new Date('2026-12-10T18:00:00-05:00')), CALL, west),
+    { label: 'Следующий созвон', date: 'Пт, 11 декабря' });
+  // Vladivostok, the 11th, 08:00: the call starts here at midnight, on the 12th
+  const east = localDays('2026-12-11', CALL, new Date('2026-12-11T08:00:00+10:00'), () => 10 * 60);
+  assert.equal(callHeading(lesson, moscowNow(new Date('2026-12-11T08:00:00+10:00')), CALL, east).label, 'Следующий созвон');
+  // Vladivostok, the 12th, 00:30: on air is on air wherever the device is
+  const late = localDays('2026-12-11', CALL, new Date('2026-12-12T00:30:00+10:00'), () => 10 * 60);
+  assert.equal(callHeading(lesson, moscowNow(new Date('2026-12-12T00:30:00+10:00')), CALL, late).label, 'Созвон идёт сейчас');
+  // Bangkok, the 11th, 10:00: the same day both here and there
+  const same = localDays('2026-12-11', CALL, new Date('2026-12-11T10:00:00+07:00'), () => 7 * 60);
+  assert.equal(callHeading(lesson, moscowNow(new Date('2026-12-11T10:00:00+07:00')), CALL, same).label, 'Сегодня созвон');
+});
+
+test('localDays: the device\'s day now and the day the call starts on by its clock', () => {
+  assert.deepEqual(localDays('2026-12-11', CALL, new Date('2026-12-10T18:00:00-05:00'), () => -5 * 60),
+    { today: '2026-12-10', callDay: '2026-12-11' });
+  assert.deepEqual(localDays('2026-12-11', CALL, new Date('2026-12-11T08:00:00+10:00'), () => 10 * 60),
+    { today: '2026-12-11', callDay: '2026-12-12' });
+  assert.deepEqual(localDays('2026-12-11', CALL, new Date('2026-12-11T10:00:00+03:00'), () => 3 * 60),
+    { today: '2026-12-11', callDay: '2026-12-11' });
+  assert.equal(localDays('2026-12-11', null, new Date(), () => 0), null);
+  assert.equal(localDays('скоро', CALL, new Date(), () => 0), null);
 });
 
 test('localCallTime: the call in the device\'s own clock, nothing for Moscow time', () => {
@@ -375,9 +403,19 @@ test('localCallTime: the call in the device\'s own clock, nothing for Moscow tim
   assert.equal(localCallTime('нет', CALL, () => 7 * 60), '');
 });
 
-test('localCallTime: past local midnight the line names the local day', () => {
-  assert.equal(localCallTime('2026-12-11', CALL, () => 10 * 60), '00:00–02:00, 12 декабря');
+test('localCallTime: past local midnight the line names the local day, the number held to its month', () => {
+  assert.equal(localCallTime('2026-12-11', CALL, () => 10 * 60), '00:00–02:00, 12 декабря');
   assert.equal(localCallTime('2026-12-11', { start: 22 * 60, end: 23 * 60 + 30 }, () => 4 * 60), '23:00–00:30');
+});
+
+test('moscowClock: the race counts days as Moscow does, whatever the zone of the device', () => {
+  const clock = moscowClock(new Date('2026-12-25T15:00:00Z'));
+  assert.deepEqual([clock.getFullYear(), clock.getMonth(), clock.getDate(), clock.getHours(), clock.getMinutes()],
+    [2026, 11, 25, 18, 0]);
+  const cohort = { startDate: '2026-12-01', endDate: '2026-12-25' };
+  // 18:00 on the last day in Moscow is past midnight in Vladivostok: the cohort is not over yet
+  assert.equal(Race.isOver(cohort, moscowClock(new Date('2026-12-26T01:00:00+10:00'))), false);
+  assert.equal(Race.isOver(cohort, moscowClock(new Date('2026-12-26T00:30:00+03:00'))), true);
 });
 
 test('materialHref: a hub file resolves under the key, an odd name is refused', () => {

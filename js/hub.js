@@ -324,13 +324,40 @@
     return lesson ? lesson.n : null;
   }
 
-  /** The head of the hero card: what the call is to today, and its day */
-  function callHeading(lesson, now, call) {
-    if (lesson.date !== now.date) {
-      return { label: 'Следующий созвон', date: `${weekday(lesson.date, true)}, ${formatDate(lesson.date)}` };
-    }
-    const on = Boolean(call) && now.minutes >= call.start;
-    return { label: on ? 'Созвон идёт сейчас' : 'Сегодня созвон', date: `Сегодня, ${formatDate(lesson.date)}` };
+  /**
+   * The head of the hero card: what the call is to today, and its day. "Сегодня"
+   * holds for the student too: only when the call starts on the device's own day
+   * (`here`, localDays; without it the device keeps Moscow's day)
+   */
+  function callHeading(lesson, now, call, here) {
+    const date = `${weekday(lesson.date, true)}, ${formatDate(lesson.date)}`;
+    if (lesson.date !== now.date) return { label: 'Следующий созвон', date };
+    if (call && now.minutes >= call.start) return { label: 'Созвон идёт сейчас', date };
+    const today = !here || here.today === here.callDay;
+    return { label: today ? 'Сегодня созвон' : 'Следующий созвон', date };
+  }
+
+  /**
+   * The device's own day now and the day the call starts on by its clock;
+   * null when the call time did not read. offsetOf(moment) as in localCallTime
+   */
+  function localDays(iso, call, moment, offsetOf) {
+    const m = ISO_RE.exec(iso || '');
+    if (!m || !call) return null;
+    const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + (call.start - MSK_OFFSET) * 60000;
+    const day = utc => new Date(utc + offsetOf(new Date(utc)) * 60000).toISOString().slice(0, 10);
+    return { today: day(moment.getTime()), callDay: day(start) };
+  }
+
+  /**
+   * A moment → a date whose own clock shows Moscow time. The race math reads
+   * dates by the device's clock; fed this, it counts the days of the cohort as
+   * the calls do, so the track is not over while the last call is still on
+   */
+  function moscowClock(moment) {
+    const t = new Date(moment.getTime() + MSK_OFFSET * 60000);
+    return new Date(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate(),
+      t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds(), t.getUTCMilliseconds());
   }
 
   /**
@@ -351,7 +378,8 @@
     const start = local(startUtc, offset);
     const startIso = start.toISOString().slice(0, 10);
     const time = `${clock(start)}–${clock(local(endUtc, offsetOf(new Date(endUtc))))}`;
-    return startIso === iso ? time : `${time}, ${formatDate(startIso)}`;
+    // the number keeps to its month when the line wraps
+    return startIso === iso ? time : `${time}, ${formatDate(startIso).replace(' ', ' ')}`;
   }
 
   /** Where a material leads: a file of the hub or an external http(s) link */
@@ -1119,10 +1147,10 @@
     return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00+03:00`) : new Date();
   }
 
-  /** "Now" for the dragon clock; ?now=YYYY-MM-DD previews another day, as on the dashboard */
+  /** "Now" for the dragon clock, by Moscow time as the calls; ?now=YYYY-MM-DD previews another day, as on the dashboard */
   function raceNow(params) {
     const preview = params.get('now');
-    return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00`) : new Date();
+    return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00`) : moscowClock(new Date());
   }
 
   // One request per page: the race and anything else drawn from the same data share it
@@ -1188,12 +1216,14 @@
   function mount(main, hub, base, params, key) {
     const lessons = (hub.lessons || []).slice().sort((a, b) => a.n - b.n);
     const byNumber = n => lessons.find(l => Number(l.n) === Number(n));
-    const now = moscowNow(callNow(params));
+    const moment = callNow(params);
+    const now = moscowNow(moment);
     const call = parseCallTime(hub.callTime);
     const next = byNumber(nextLesson(lessons, now, call));
+    const offsetOf = date => -date.getTimezoneOffset();
     const when = next && {
-      ...callHeading(next, now, call),
-      local: localCallTime(next.date, call, moment => -moment.getTimezoneOffset()),
+      ...callHeading(next, now, call, localDays(next.date, call, moment, offsetOf)),
+      local: localCallTime(next.date, call, offsetOf),
     };
 
     // The lesson from the link wins, then a lesson newer than any seen, then the tab of last time.
@@ -1609,7 +1639,7 @@
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
     parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
     timecodeSeconds, momentUrl, chapterCount,
-    settleKeys, forgetKey, linkFromAddress,
+    settleKeys, forgetKey, linkFromAddress, localDays, moscowClock,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
