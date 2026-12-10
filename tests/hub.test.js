@@ -684,3 +684,15 @@ test('hub.html: nothing in the head waits for Google, the connections are still 
   assert.ok(links.some(link => /rel="preconnect"/.test(link) && link.includes('https://fonts.gstatic.com/')));
   assert.ok(!/\son[a-z]+=/i.test(html), 'no inline handlers');
 });
+
+test('hub.html: the content policy comes first in the head and allows only what the page uses', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html);
+  assert.ok(policy);
+  assert.equal(policy[1], "default-src 'self'; script-src 'self'; "
+    + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+    + "img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'");
+  assert.ok(policy.index < html.search(/<link\b|<script\b/), 'before anything it governs');
+  assert.ok(html.includes('<meta name="referrer" content="same-origin">'));
+  assert.ok(!/<script(?![^>]*\ssrc=)[^>]*>/.test(html), 'no inline scripts');
+});
