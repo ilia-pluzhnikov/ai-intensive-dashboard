@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson,
+  keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble,
 } = require('../js/hub.js');
@@ -270,6 +270,33 @@ test('homeworkText: what goes to the clipboard for the agent', () => {
   assert.equal(homeworkText(lesson), 'Домашка к уроку 3: Git\n\nСрок: до пятницы\n\n**1.** Подключи Git');
   assert.equal(homeworkText({ n: 1, title: 'Старт', homework: { text: 'Сделай' } }),
     'Домашка к уроку 1: Старт\n\nСделай');
+});
+
+test('copyText: the first way that works is enough, the rest are not tried', async () => {
+  const tried = [];
+  const ok = await copyText('домашка', [
+    async text => { tried.push(['clipboard', text]); return true; },
+    () => { tried.push(['command']); return true; },
+  ]);
+  assert.equal(ok, true);
+  assert.deepEqual(tried, [['clipboard', 'домашка']]);
+});
+
+test('copyText: a refused or missing clipboard falls back to the next way', async () => {
+  assert.equal(await copyText('x', [async () => { throw new Error('denied'); }, () => true]), true);
+  const missing = {};
+  assert.equal(await copyText('x', [text => missing.clipboard.writeText(text), () => true]), true);
+});
+
+test('copyText: nothing worked — false, so the text is shown by hand', async () => {
+  assert.equal(await copyText('x', [async () => { throw new Error('denied'); }, () => false]), false);
+  assert.equal(await copyText('x', []), false);
+});
+
+test('renderLesson: the reply card has a live region that repeats the copy feedback', () => {
+  const html = renderLesson({ n: 2, title: 'Второй', homework: { text: 'Сделай' } }, {}, BASE);
+  const reply = html.slice(html.indexOf('class="chat__reply"'));
+  assert.ok(/<p class="sr-only" role="status"><\/p>/.test(reply));
 });
 
 test('renderTabs: exactly one tab is selected, and only it is in the tab order', () => {

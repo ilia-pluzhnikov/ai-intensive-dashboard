@@ -298,6 +298,16 @@
     return [head, hw.due ? `Срок: ${hw.due}` : '', hw.text].filter(Boolean).join('\n\n');
   }
 
+  /** Tries the ways to copy in turn; true once one worked. A way may throw or answer false */
+  async function copyText(text, ways) {
+    for (const way of ways) {
+      try {
+        if (await way(text)) return true;
+      } catch (error) { /* the next way */ }
+    }
+    return false;
+  }
+
   // ---- Markup ----
 
   function renderHero(hub, next) {
@@ -450,6 +460,7 @@
             ${submit}
             <button class="btn btn--secondary" type="button" data-copy-hw="${n}">Скопировать для агента</button>
             <p class="chat__hint">Задание копируется текстом: отдай его агенту вместе с&nbsp;расшифровкой созвона</p>
+            <p class="sr-only" role="status"></p>
           </div>
         </div>
       </section>`;
@@ -821,15 +832,73 @@
     if (hub.cohort) document.title = `Материалы — ${hub.cohort} — AI Практикум`;
   }
 
-  async function copyHomework(button, lesson) {
-    const label = button.textContent;
+  const COPY_MISSED = 'Не получилось скопировать — текст выделен, скопируй его сам';
+
+  // Ways to copy, best first: the clipboard (absent off https), then the old copy command
+  const COPY_WAYS = [
+    text => navigator.clipboard.writeText(text).then(() => true),
+    copyByCommand,
+  ];
+
+  /** The old way: a hidden textarea with the text selected, then the copy command */
+  function copyByCommand(text) {
+    const focused = document.activeElement;
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.setAttribute('aria-hidden', 'true');
+    area.style.cssText = 'position: fixed; top: 0; left: 0; opacity: 0; pointer-events: none';
+    document.body.append(area);
     try {
-      await navigator.clipboard.writeText(homeworkText(lesson));
-      button.textContent = 'Скопировано';
-    } catch (error) {
-      button.textContent = 'Не вышло — выдели текст';
+      area.focus({ preventScroll: true });
+      area.select();
+      return document.execCommand('copy');
+    } finally {
+      area.remove();
+      if (focused && focused.focus) focused.focus({ preventScroll: true });
     }
-    setTimeout(() => { button.textContent = label; }, 1800);
+  }
+
+  /** Nothing could copy: the text stands in the card, selected, for the student to copy by hand */
+  function showManualCopy(button, text) {
+    let manual = button.parentElement.querySelector('.chat__manual');
+    if (!manual) {
+      manual = document.createElement('label');
+      manual.className = 'chat__manual';
+      manual.innerHTML = `<span>${esc(COPY_MISSED)}</span><textarea readonly rows="6"></textarea>`;
+      button.after(manual);
+    }
+    const field = manual.querySelector('textarea');
+    field.value = text;
+    field.focus();
+    field.setSelectionRange(0, text.length);
+    // selecting scrolls to the end; the start of the task is what should show
+    field.scrollTop = 0;
+  }
+
+  async function copyHomework(button, lesson) {
+    // The label is taken once: a second press must not mistake "Скопировано" for it
+    if (!button.dataset.label) button.dataset.label = button.textContent;
+    const label = button.dataset.label;
+    const status = button.parentElement.querySelector('[role="status"]');
+    const text = homeworkText(lesson);
+    const copied = await copyText(text, COPY_WAYS);
+    clearTimeout(Number(button.dataset.timer));
+
+    if (!copied) {
+      button.textContent = label;
+      showManualCopy(button, text);
+      if (status) status.textContent = COPY_MISSED;
+      return;
+    }
+    const manual = button.parentElement.querySelector('.chat__manual');
+    if (manual) manual.remove();
+    button.textContent = 'Скопировано';
+    if (status) status.textContent = 'Скопировано';
+    button.dataset.timer = String(setTimeout(() => {
+      button.textContent = label;
+      if (status) status.textContent = '';
+    }, 1800));
   }
 
   function readStored(name) {
@@ -910,7 +979,7 @@
   }
 
   const api = {
-    keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson,
+    keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble,
   };
