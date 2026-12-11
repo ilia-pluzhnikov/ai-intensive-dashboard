@@ -50,6 +50,8 @@
   const FRONT_NEAR_AT = 60;
   // The run from the start line takes this long; the dragon holds fire until it ends
   const INTRO_MS = 2600;
+  // The drawer's head is fully shrunk once its body has scrolled this far (px)
+  const SHRINK_PX = 120;
   const STATE_NOTES = {
     fresh: 'впереди дракона',
     stressed: 'дракон близко',
@@ -1598,6 +1600,7 @@
      * still, the focus comes back to what opened it. The dragon shoots only while it is open
      */
     const drawer = main.querySelector('#progress');
+    const drawerBody = drawer.querySelector('.drawer__body');
     const fab = main.querySelector('#progress-fab');
     const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let opener = null;
@@ -1610,7 +1613,8 @@
       opener = from;
       drawer.showModal();
       // Every time from the top, the race first: a closed drawer keeps the place it was left at
-      drawer.querySelector('.drawer__body').scrollTop = 0;
+      drawerBody.scrollTop = 0;
+      shrinkHead();
       document.documentElement.classList.add('is-locked');
       if (root.hunter) root.hunter.start();
     };
@@ -1652,6 +1656,27 @@
       // A browser that plays no animation still closes it
       leaving = setTimeout(finish, 400);
     };
+
+    /**
+     * The head follows the scroll: over the first SHRINK_PX of it the title shrinks to a plain
+     * heading and the prize line folds away (--shrink, 0 → 1, in css/hub.css); back at the top
+     * it is whole again. Only when there is plenty to scroll: otherwise the head growing back
+     * would take the room it gave and the two would rock
+     */
+    const shrinkHead = () => {
+      const room = drawerBody.scrollHeight - drawerBody.clientHeight;
+      const share = room > SHRINK_PX * 2 ? Math.min(1, Math.max(0, drawerBody.scrollTop / SHRINK_PX)) : 0;
+      drawer.style.setProperty('--shrink', share.toFixed(3));
+    };
+    let shrinking = false;
+    drawerBody.addEventListener('scroll', () => {
+      if (shrinking) return;
+      shrinking = true;
+      requestAnimationFrame(() => {
+        shrinking = false;
+        shrinkHead();
+      });
+    }, { passive: true });
 
     // Esc slides it away like the cross does
     drawer.addEventListener('cancel', event => {

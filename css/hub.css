@@ -1149,18 +1149,18 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   font-size: 0.8125rem;
   color: var(--color-text-dim);
 }
-/* under the block's title: what waits at the finish */
+/* under the drawer's title: what waits at the finish */
 .race__prize {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: 0.4rem;
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.4;
   color: var(--color-text);
 }
-.race__prize img { flex: none; width: 36px; height: 36px; }
+.race__prize img { flex: none; width: 26px; height: 26px; }
 
 /* the chosen student's card under the race: points and the chase on the left, what has no mark yet on the right */
 .me-card {
@@ -1286,26 +1286,35 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
   box-shadow: -24px 0 60px rgba(0, 0, 0, 0.5);
 }
 .drawer[open] { display: flex; flex-direction: column; }
+/* 0 at the top of the drawer, 1 once it has scrolled down a little (js/hub.js): the head
+   shrinks to a plain title on the way, the prize line folds away */
+.drawer { --shrink: 0; }
 /* the backdrop takes no custom properties in older browsers: plain colours */
 .drawer::backdrop { background: rgba(8, 9, 12, 0.62); }
 .drawer__head {
   flex: none;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
-  padding: var(--space-lg) var(--space-lg) var(--space-md);
+  padding: calc(1.25rem - 0.5rem * var(--shrink)) var(--space-lg) calc(1rem - 0.25rem * var(--shrink));
   border-bottom: 1px solid var(--color-border);
 }
 .drawer__heading { min-width: 0; }
-.drawer__title { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.15; margin: 0 0 var(--space-sm); }
+.drawer__title { font-size: calc(1.65rem - 0.5rem * var(--shrink)); line-height: 1.15; margin: 0; }
 .drawer__title:focus { outline: none; }
+.drawer__heading .race__prize {
+  max-height: calc(3rem * (1 - var(--shrink)));
+  margin-top: calc(0.5rem * (1 - var(--shrink)));
+  overflow: hidden;
+  opacity: calc(1 - 1.6 * var(--shrink));
+}
 .drawer__close {
   flex: none;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: calc(44px - 8px * var(--shrink));
+  height: calc(44px - 8px * var(--shrink));
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 50%;
@@ -1333,7 +1342,8 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
   --checks-bg: linear-gradient(rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.03)), var(--color-bg);
   --me: rgba(255, 185, 135, 0.09);
   --row: transparent;
-  max-height: min(75vh, 820px);
+  /* scrolled to its top, the box fills what the shrunk head leaves of the drawer */
+  max-height: calc(100vh - 7.5rem);
   overflow: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -1344,6 +1354,7 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
 .checks__table th,
 .checks__table td { padding: 0.5rem 0.4rem; border-bottom: 1px solid var(--color-border); }
 .checks__table thead th {
+  padding-block: 0.4rem;
   position: sticky;
   top: 0;
   z-index: 2;
@@ -1357,9 +1368,9 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
 .checks__face {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  margin: 0 auto 0.35rem;
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 0.25rem;
   overflow: hidden;
   border-radius: 50%;
   background: var(--color-peach);
@@ -1376,7 +1387,7 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
 .checks__nick .race__you { display: inline-block; padding: 0.1rem 0.35rem; font-size: 0.62rem; }
 .checks__pts {
   display: block;
-  margin-top: 0.3rem;
+  margin-top: 0.15rem;
   font-family: var(--font-mono);
   font-size: 0.72rem;
   font-weight: 500;
@@ -1661,17 +1672,17 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     box-shadow: 0 -24px 60px rgba(0, 0, 0, 0.5);
   }
-  .drawer__head { padding: var(--space-md) var(--space-sm) var(--space-sm) 1rem; gap: var(--space-sm); }
-  .drawer__title { margin-bottom: var(--space-xs); }
+  .drawer__head { padding: calc(1rem - 0.4rem * var(--shrink)) var(--space-sm) calc(0.75rem - 0.25rem * var(--shrink)) 1rem; gap: var(--space-sm); }
+  .drawer__title { font-size: calc(1.35rem - 0.25rem * var(--shrink)); }
   .drawer__body { padding: var(--space-sm) 0.75rem calc(var(--space-lg) + env(safe-area-inset-bottom)); }
-  .race__prize { font-size: 0.95rem; }
-  .race__prize img { width: 30px; height: 30px; }
+  .race__prize { font-size: 0.78rem; }
+  .race__prize img { width: 22px; height: 22px; }
   /* a phone: narrower columns, the task wraps; the student's own column comes first anyway */
   .checks { margin-top: var(--space-lg); }
-  .checks__scroll { max-height: 70vh; }
+  .checks__scroll { max-height: calc(100vh - 9rem); max-height: calc(100dvh - 9rem); }
   .checks__table { font-size: 0.8rem; }
   .checks__person { width: 58px; min-width: 58px; max-width: 58px; }
-  .checks__face { width: 26px; height: 26px; font-size: 0.75rem; }
+  .checks__face { width: 24px; height: 24px; font-size: 0.7rem; }
   .checks__name { font-size: 0.72rem; }
   .checks__task { min-width: 132px; max-width: 150px; }
   .checks__line { flex-direction: column; gap: 0.1rem; padding-left: 0.2rem; }
