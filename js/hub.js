@@ -79,6 +79,7 @@
     crown: '<path d="M4 19h16M5 15L3.5 7l5 3.5L12 5l3.5 5.5 5-3.5L19 15z"/>',
     flag: '<path d="M6 21V4M6 4h11l-2.5 4 2.5 4H6"/>',
     chevron: '<path d="M6 9l6 6 6-6"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
     // a task of the chosen student: marked — a tick in a circle, not yet — an empty circle
     done: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.2 9.5"/>',
     todo: '<circle cx="12" cy="12" r="8"/>',
@@ -831,18 +832,41 @@
       </section>`;
   }
 
+  /**
+   * The cohort's progress lives off the page: a bubble in the corner opens a drawer —
+   * from the side on a computer, from below on a phone — with the prize, the race, the
+   * chosen student's card and the homework by lesson. The race is drawn into it at once;
+   * the dragon runs in when the drawer first opens and shoots only while it is open
+   */
   function renderProgress() {
     return `
-      <section class="section" id="progress">
-        <div class="container">
-          <div class="section__head">
-            <h2 class="section-title">Прогресс потока</h2>
+      <button class="fab" type="button" id="progress-fab" data-progress-open aria-haspopup="dialog" aria-controls="progress">
+        <img class="fab__gift" src="assets/hub/gift.webp" alt="" aria-hidden="true">
+        <span class="fab__text">Прогресс<span class="fab__more"> потока</span></span>
+        <span class="fab__alarm" hidden></span>
+      </button>
+      <dialog class="drawer" id="progress" aria-labelledby="progress-title">
+        <div class="drawer__head">
+          <div class="drawer__heading">
+            <h2 class="drawer__title" id="progress-title" tabindex="-1" autofocus>Прогресс потока</h2>
             <p class="race__prize"><img src="assets/hub/gift.webp" alt="" aria-hidden="true">${PRIZE}</p>
           </div>
+          <button class="drawer__close" type="button" data-progress-close aria-label="Закрыть">${icon('close')}</button>
+        </div>
+        <div class="drawer__body">
           <div class="race" id="race" aria-busy="true"><p class="race__note">Собираю трек…</p></div>
+          <section class="tally" id="tally" aria-labelledby="tally-title" hidden></section>
           <p class="race__more"><a class="text-btn" href="./" ${EXTERNAL}>Таблица чекинов по&nbsp;заданиям ${icon('out')}</a></p>
         </div>
-      </section>`;
+      </dialog>`;
+  }
+
+  /** A student's face: their avatar file, or the first letter of the name when the file is not one of ours */
+  function avatarFace(student) {
+    const first = String(student.name || '').split(' · ')[0];
+    return AVATAR_RE.test(student.avatar || '')
+      ? `<img src="${AVATAR_PATH}${encodeURIComponent(student.avatar)}" alt="" loading="lazy">`
+      : esc(first.trim().charAt(0).toUpperCase());
   }
 
   /** One runner: the avatar sits at the student's position, the name hangs beside it */
@@ -850,9 +874,6 @@
     const { student, points, position, state, leader } = row;
     const [first, nick] = String(student.name || '').split(' · ');
     const dropped = state === 'dropped';
-    const face = AVATAR_RE.test(student.avatar || '')
-      ? `<img src="${AVATAR_PATH}${encodeURIComponent(student.avatar)}" alt="" loading="lazy">`
-      : esc(first.trim().charAt(0).toUpperCase());
     // Points come out of live/data.json: as numbers they can carry no markup
     const who = dropped ? `<span class="sr-only">${esc(first)}, ${STATE_NOTES.dropped}</span>` : `
         <span class="race__who">
@@ -865,7 +886,7 @@
         <div class="student-marker state-${state}${leader ? ' is-leader' : ''}${position >= NAME_FLIP_AT ? ' is-flipped' : ''}"
              data-state="${state}" data-progress="${position.toFixed(2)}" style="--pos: ${position.toFixed(2)}%; --i: ${index}">
           <span class="race__face">
-            <span class="avatar">${face}</span>
+            <span class="avatar">${avatarFace(student)}</span>
             ${leader ? `<span class="race__crown">${icon('crown')}</span>` : ''}
           </span>${who}
         </div>
@@ -968,12 +989,9 @@
   /** A student to choose from, as on the track: the avatar, the name, the nick quieter */
   function renderWho(student) {
     const [first, nick] = String(student.name || '').split(' · ');
-    const face = AVATAR_RE.test(student.avatar || '')
-      ? `<img src="${AVATAR_PATH}${encodeURIComponent(student.avatar)}" alt="" loading="lazy">`
-      : esc(first.trim().charAt(0).toUpperCase());
     return `
             <li><button class="who__pick" type="button" data-me="${esc(student.id)}">
-              <span class="who__face" aria-hidden="true">${face}</span>
+              <span class="who__face" aria-hidden="true">${avatarFace(student)}</span>
               <span class="who__name">${esc(first.trim())}${nick ? ` <span class="who__nick">${esc(nick.trim())}</span>` : ''}</span>
             </button></li>`;
   }
@@ -1040,15 +1058,93 @@
    * asked for; a lesson with nothing left is left out
    */
   function missingTasks(data, studentId, lessons, today) {
-    const checkins = data && data.checkins && data.checkins[studentId];
-    const done = new Set((Array.isArray(checkins) ? checkins : []).map(String));
+    const done = doneSet(data, studentId);
+    return dueLessons(lessons, today)
+      .map(n => ({ n, tasks: lessonTasks(data, n).filter(task => !task.optional && !done.has(task.id)) }))
+      .filter(group => group.tasks.length);
+  }
+
+  /** The numbers of the lessons whose homework is due: open on the hub, their call day today or earlier */
+  function dueLessons(lessons, today) {
     return (Array.isArray(lessons) ? lessons : [])
       .filter(lesson => lesson && ISO_RE.test(lesson.date || '') && typeof today === 'string' && lesson.date <= today
         && isOpen(lesson))
       .map(lesson => Number(lesson.n))
-      .sort((a, b) => a - b)
-      .map(n => ({ n, tasks: lessonTasks(data, n).filter(task => !task.optional && !done.has(task.id)) }))
-      .filter(group => group.tasks.length);
+      .sort((a, b) => a - b);
+  }
+
+  /** A student's marks as a set of task ids; none when the data has no list for them */
+  function doneSet(data, studentId) {
+    const checkins = data && data.checkins && data.checkins[studentId];
+    return new Set((Array.isArray(checkins) ? checkins : []).map(String));
+  }
+
+  /**
+   * Homework by lesson for everyone still running: how many of each due lesson's
+   * required tasks have a mark (the lessons missingTasks asks about). Rows go as on
+   * the track, the leader first; a lesson with no required tasks gets no column
+   */
+  function homeworkTally(data, lessons, today, now) {
+    const columns = dueLessons(lessons, today)
+      .map(n => ({ n, tasks: lessonTasks(data, n).filter(task => !task.optional) }))
+      .filter(column => column.tasks.length);
+    const rows = Race.standings(data, now)
+      .filter(row => row.state !== 'dropped')
+      .map(row => {
+        const done = doneSet(data, row.student.id);
+        const cells = columns.map(column => ({
+          done: column.tasks.filter(task => done.has(task.id)).length,
+          total: column.tasks.length,
+        }));
+        return {
+          student: row.student,
+          cells,
+          done: cells.reduce((sum, cell) => sum + cell.done, 0),
+          total: cells.reduce((sum, cell) => sum + cell.total, 0),
+        };
+      });
+    return { lessons: columns.map(column => column.n), rows };
+  }
+
+  /** "2 из 3" in a cell: all done — green with a tick, some — peach, none — dim */
+  function renderTallyCell(done, total) {
+    const level = done >= total ? 'full' : done > 0 ? 'some' : 'none';
+    return `<td class="tally__cell is-${level}">${level === 'full' ? icon('done') : ''}`
+      + `<span aria-hidden="true">${done}/${total}</span><span class="sr-only">${done} из ${total}</span></td>`;
+  }
+
+  /**
+   * The homework table in the drawer: a row per student, a column per due lesson,
+   * the sum at the end; the chosen student's row is lit and says "ты". Nothing due
+   * yet or nobody running — nothing to show
+   */
+  function renderTally(tally, meId) {
+    if (!tally || !tally.lessons.length || !tally.rows.length) return '';
+    const head = tally.lessons
+      .map(n => `<th scope="col"><span class="tally__word">Урок </span>${Number(n)}</th>`).join('');
+    const rows = tally.rows.map(row => {
+      const [first, nick] = String(row.student.name || '').split(' · ');
+      const mine = meId !== null && meId !== undefined && String(row.student.id) === String(meId);
+      return `
+            <tr${mine ? ' class="is-me"' : ''}>
+              <th scope="row"><span class="tally__who">
+                <span class="tally__face" aria-hidden="true">${avatarFace(row.student)}</span>
+                <span class="tally__name">${esc(first.trim())}${nick ? ` <span class="tally__nick">${esc(nick.trim())}</span>` : ''}</span>${mine ? '<span class="race__you">ты</span>' : ''}
+              </span></th>
+              ${row.cells.map(cell => renderTallyCell(cell.done, cell.total)).join('')}
+              <td class="tally__sum"><span aria-hidden="true">${row.done}/${row.total}</span><span class="sr-only">${row.done} из ${row.total}</span></td>
+            </tr>`;
+    }).join('');
+    return `
+        <h3 class="tally__title" id="tally-title">Домашки по&nbsp;урокам</h3>
+        <p class="tally__lead">Сколько обязательных заданий урока уже засчитано</p>
+        <div class="tally__scroll" role="region" aria-labelledby="tally-title" tabindex="0">
+          <table class="tally__table">
+            <thead><tr><th scope="col"><span class="sr-only">Ученик</span></th>${head}<th scope="col">Всего</th></tr></thead>
+            <tbody>${rows}
+            </tbody>
+          </table>
+        </div>`;
   }
 
   /** "19 из 61 очка": after "из" the word agrees with the maximum — из 61 очка, из 50 очков */
@@ -1227,13 +1323,14 @@
   }
 
   /**
-   * Everyone waits at the start line until the race scrolls into view, then
-   * runs to today's positions — the dragon at a faster beat; after that it
-   * may shoot, unless the cohort is over. Less motion asked for — positions
-   * are final at once, the dragon stands still and holds fire. `cohort` is
-   * the hub's own: an old hub must not show the race of the next cohort.
+   * Everyone waits at the start line until the race comes into view (the drawer
+   * opens), then runs to today's positions — the dragon at a faster beat; after
+   * that it may shoot, unless the cohort is over, and only while `shown()` says
+   * the race is in sight. Less motion asked for — positions are final at once,
+   * the dragon stands still and holds fire. `cohort` is the hub's own: an old hub
+   * must not show the race of the next cohort.
    */
-  async function mountRace(race, params, cohort) {
+  async function mountRace(race, params, cohort, shown = () => true) {
     const data = await loadRace();
     race.removeAttribute('aria-busy');
     if (!data) {
@@ -1259,7 +1356,7 @@
         race.classList.remove('is-running');
         if (over || !root.DragonRig) return;
         root.hunter = root.DragonRig.createHunter(race.querySelector('.race__track'));
-        root.hunter.start();
+        if (shown()) root.hunter.start();
       }, INTRO_MS);
     }, { threshold: 0.3 });
     observer.observe(race);
@@ -1303,8 +1400,10 @@
 
     main.innerHTML = renderHero(hub, next, when)
       + renderLessons(hub, lessons, selected, base, now, call)
-      + renderProgress()
-      + renderUseful(hub.useful, base);
+      + renderUseful(hub.useful, base)
+      + renderProgress();
+    // The bubble stands over the page's corner: the footer makes room for it
+    document.body.classList.add('has-fab');
 
     const section = main.querySelector('#lessons');
     const panel = main.querySelector('#lesson-panel');
@@ -1343,11 +1442,10 @@
         if (turn !== tasksTurn || !data || otherCohort(hub.cohort, data.cohort)) return;
         // A reader already past the panel keeps their place: not every browser anchors the
         // scroll (Safari); those that do have moved it by now and leave no shift
-        const below = section.nextElementSibling;
-        const before = below.getBoundingClientRect().top;
-        const passed = panel.getBoundingClientRect().bottom < 0;
+        const before = panel.getBoundingClientRect().bottom;
+        const passed = before < 0;
         panel.insertAdjacentHTML('beforeend', tasksHtml(data, n));
-        const shift = below.getBoundingClientRect().top - before;
+        const shift = panel.getBoundingClientRect().bottom - before;
         if (passed && Math.abs(shift) >= 1) window.scrollBy(0, shift);
       });
     };
@@ -1412,17 +1510,23 @@
         paintMe();
       }
       refreshTasks(data);
+      // "Это не я" in the drawer: the card is gone, the focus stays in the drawer, on its title
+      if (fromCard) {
+        drawer.querySelector('.drawer__title').focus();
+        return;
+      }
       // The focus goes where the answer is; a click leaves the page where it is
       const block = panel.querySelector('.tasks');
       if (!block) return;
       const target = picking ? block.querySelector('.who__pick')
         : findMe(data, me) ? block.querySelector('.block__title')
           : block.querySelector('[data-me-ask]');
-      if (target) target.focus({ preventScroll: !keyboard || fromCard });
+      if (target) target.focus({ preventScroll: !keyboard });
     });
 
+    // Esc puts the list of names away; with the drawer open it closes the drawer instead
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !picking) return;
+      if (event.key !== 'Escape' || !picking || drawer.open) return;
       const cancel = panel.querySelector('[data-me-cancel]');
       if (cancel) whoAmI(cancel, true);
     });
@@ -1452,6 +1556,86 @@
       }
     });
 
+    /**
+     * The progress drawer. The bubble and "Прогресс" in the menu open it; the cross, Esc and a
+     * press beside it close it. A modal dialog: the page under it is out of reach and stands
+     * still, the focus comes back to what opened it. The dragon shoots only while it is open
+     */
+    const drawer = main.querySelector('#progress');
+    const fab = main.querySelector('#progress-fab');
+    const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let opener = null;
+    // While it slides away: the fallback timer and the listener for the end of the slide
+    let leaving = null;
+    let ended = null;
+
+    const openDrawer = from => {
+      if (drawer.open) return;
+      opener = from;
+      drawer.showModal();
+      // Every time from the top, the race first: a closed drawer keeps the place it was left at
+      drawer.querySelector('.drawer__body').scrollTop = 0;
+      document.documentElement.classList.add('is-locked');
+      if (root.hunter) root.hunter.start();
+    };
+
+    // Whatever closed it — the cross, a second Esc, a lesson asked for — the page comes back
+    const settle = () => {
+      clearTimeout(leaving);
+      leaving = null;
+      if (ended) drawer.removeEventListener('animationend', ended);
+      ended = null;
+      drawer.classList.remove('is-closing');
+      document.documentElement.classList.remove('is-locked');
+      if (root.hunter) root.hunter.stop();
+    };
+    drawer.addEventListener('close', settle);
+
+    // It slides away, then closes; `at once` — no slide, the focus left to the caller
+    const shutDrawer = atOnce => {
+      if (!drawer.open || (leaving && !atOnce)) return;
+      const back = atOnce ? null : opener;
+      const finish = () => {
+        if (drawer.open) drawer.close();
+        settle();
+        // Browsers that do not give the focus back by themselves
+        if (back && back.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+          back.focus({ preventScroll: true });
+        }
+      };
+      if (atOnce || still()) {
+        finish();
+        return;
+      }
+      // Only the drawer's own slide counts: the avatars and the gift inside animate too
+      ended = event => {
+        if (event.target === drawer && /^drawer-to/.test(event.animationName)) finish();
+      };
+      drawer.classList.add('is-closing');
+      drawer.addEventListener('animationend', ended);
+      // A browser that plays no animation still closes it
+      leaving = setTimeout(finish, 400);
+    };
+
+    // Esc slides it away like the cross does
+    drawer.addEventListener('cancel', event => {
+      event.preventDefault();
+      shutDrawer();
+    });
+
+    // A press that starts and ends beside the panel closes it: selecting text inside does not
+    let downBeside = false;
+    drawer.addEventListener('pointerdown', event => { downBeside = event.target === drawer; });
+    document.addEventListener('click', event => {
+      const open = event.target.closest('[data-progress-open]');
+      if (open) {
+        openDrawer(open);
+        return;
+      }
+      if (!drawer.open) return;
+      if (event.target.closest('[data-progress-close]') || (event.target === drawer && downBeside)) shutDrawer();
+    });
+
     // A lesson asked for from the student's card: its tab opens, takes the focus and comes into
     // view; a locked one says when it opens. The same hash in the address would fire nothing
     const openLesson = n => {
@@ -1464,8 +1648,9 @@
     };
 
     /**
-     * The chosen student on the track, once it is drawn: their lane gets a band and
-     * "ты", the card under the race says how they do and what is left to hand in.
+     * The chosen student in the drawer, once the track is drawn: their lane gets a band and
+     * "ты", the card under the race says how they do and what is left to hand in, their row
+     * in the homework table is lit; in danger the bubble shows a dot of the danger's colour.
      * Who they are is asked under the lesson's tasks (whoAmI)
      */
     const mountMe = data => {
@@ -1474,6 +1659,9 @@
       const day = raceNow(params);
       race.insertAdjacentHTML('afterend', '<section class="me-card" aria-label="Твой прогресс" hidden></section>');
       const card = race.nextElementSibling;
+      const tally = main.querySelector('#tally');
+      const counts = homeworkTally(data, lessons, now.date, day);
+      const alarm = fab.querySelector('.fab__alarm');
 
       paintMe = () => {
         const student = findMe(data, me);
@@ -1494,12 +1682,21 @@
           over: Race.isOver(data, day),
           missing: missingTasks(data, student.id, lessons, now.date),
         }) : '';
+        tally.innerHTML = renderTally(counts, student ? student.id : null);
+        tally.hidden = !tally.innerHTML;
+        const state = student ? Race.studentState(data, student.id, day) : '';
+        const danger = (state === 'stressed' || state === 'bitten') && !Race.isOver(data, day);
+        alarm.hidden = !danger;
+        alarm.className = `fab__alarm${danger ? ` state-${state}` : ''}`;
+        alarm.innerHTML = danger ? `<span class="sr-only">: ты — ${STATE_NOTES[state]}</span>` : '';
       };
 
+      // A lesson from the card: the drawer gets out of the way at once, the lesson comes into view
       card.addEventListener('click', event => {
         const link = event.target.closest('[data-goto]');
         if (!link) return;
         event.preventDefault();
+        shutDrawer(true);
         openLesson(link.dataset.goto);
       });
 
@@ -1514,7 +1711,7 @@
       pointAt(selected);
     } else if (hashed && Number(hashed) !== selected) pointAt(selected);
 
-    mountRace(main.querySelector('#race'), params, hub.cohort)
+    mountRace(main.querySelector('#race'), params, hub.cohort, () => drawer.open)
       .then(loadRace)
       .then(data => { if (data) mountMe(data); });
 
@@ -1678,6 +1875,7 @@
   const api = {
     lessonTasks, renderTasks,
     missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
+    renderProgress, homeworkTally, renderTally,
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,

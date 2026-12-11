@@ -5,6 +5,7 @@ const path = require('node:path');
 const {
   lessonTasks, renderTasks,
   missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
+  renderProgress, homeworkTally, renderTally,
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
@@ -1242,6 +1243,92 @@ test('renderMeCard: nothing from the data can inject markup', () => {
     missing: [{ n: '<b>1</b>', tasks: [{ id: 'x', title: '<img src=x onerror=alert(1)>', points: '<u>2</u>' }] }],
   });
   assert.ok(!/<(?:b|i|u|img|script)\b/.test(html));
+});
+
+// The tally counts the race day: the standings put the leader first
+const DAY = new Date('2026-12-10T12:00:00');
+
+test('homeworkTally: a column per due lesson, a row per runner — the leader first, the dropped left out', () => {
+  const tally = homeworkTally(own, called, '2026-12-10', DAY);
+  assert.deepEqual(tally.lessons, [1, 2, 3]);
+  assert.deepEqual(tally.rows.map(row => row.student.id), ['bob', 'ann']);
+  // Lesson 1 asks for two tasks: its bonus task is not counted
+  assert.deepEqual(tally.rows[1].cells, [{ done: 1, total: 2 }, { done: 1, total: 1 }, { done: 0, total: 1 }]);
+  assert.deepEqual([tally.rows[1].done, tally.rows[1].total], [2, 4]);
+  assert.deepEqual(tally.rows[0].cells.map(cell => cell.done), [2, 1, 1]);
+  assert.deepEqual([tally.rows[0].done, tally.rows[0].total], [4, 4]);
+});
+
+test('homeworkTally: the lessons are those missingTasks asks about — open on the hub, their day come', () => {
+  assert.deepEqual(homeworkTally(own, called, '2026-12-07', DAY).lessons, [1, 2]);
+  assert.deepEqual(homeworkTally(own, called, '2026-12-11', DAY).lessons, [1, 2, 3]);
+  assert.deepEqual(homeworkTally(own, opened, '2026-12-11', DAY).lessons, [1, 2, 3, 4]);
+  assert.deepEqual(homeworkTally(own, called, '2026-11-30', DAY).lessons, []);
+  assert.deepEqual(homeworkTally(own, null, '2026-12-10', DAY).lessons, []);
+});
+
+test('homeworkTally: a lesson of bonus tasks only gets no column; a student with no list has nothing done', () => {
+  const bonusOnly = {
+    ...own,
+    weeks: [...own.weeks, { week: 3, sections: [
+      { type: 'homework', after: 'call-5', tasks: [{ id: 'extra', title: 'Бонус', points: 1, optional: true }] },
+    ] }],
+    checkins: { bob: own.checkins.bob },
+  };
+  const lessons = [...called, { n: 5, date: '2026-12-09', homework: { text: 'Бонус' } }];
+  const tally = homeworkTally(bonusOnly, lessons, '2026-12-10', DAY);
+  assert.deepEqual(tally.lessons, [1, 2, 3]);
+  const ann = tally.rows.find(row => row.student.id === 'ann');
+  assert.deepEqual(ann.cells.map(cell => cell.done), [0, 0, 0]);
+});
+
+test('renderTally: done, some and none look different; only a full lesson gets a tick; the sum ends the row', () => {
+  const html = renderTally(homeworkTally(own, called, '2026-12-10', DAY), null);
+  const ann = /<tr>\s*<th scope="row">(?:(?!<\/tr>)[\s\S])*Аня(?:(?!<\/tr>)[\s\S])*<\/tr>/.exec(html)[0];
+  assert.deepEqual([...ann.matchAll(/class="tally__cell is-(\w+)"/g)].map(match => match[1]), ['some', 'full', 'none']);
+  assert.equal((ann.match(/class="ico"/g) || []).length, 1);
+  assert.ok(ann.includes('<span aria-hidden="true">1/2</span><span class="sr-only">1 из 2</span>'));
+  assert.ok(ann.includes('<td class="tally__sum"><span aria-hidden="true">2/4</span><span class="sr-only">2 из 4</span></td>'));
+  assert.ok(ann.includes('Аня <span class="tally__nick">ann_nick</span>'));
+  assert.ok(html.includes('<th scope="col"><span class="tally__word">Урок </span>1</th>'));
+  assert.ok(html.includes('<th scope="col">Всего</th>'));
+  assert.ok(!html.includes('is-me') && !html.includes('race__you'));
+});
+
+test('renderTally: the chosen student\'s row is lit and says "ты"; nothing due or nobody running — nothing', () => {
+  const html = renderTally(homeworkTally(own, called, '2026-12-10', DAY), 'ann');
+  assert.equal((html.match(/<tr class="is-me">/g) || []).length, 1);
+  assert.ok(/<tr class="is-me">(?:(?!<\/tr>)[\s\S])*Аня(?:(?!<\/tr>)[\s\S])*<span class="race__you">ты<\/span>/.test(html));
+  assert.equal(renderTally(homeworkTally(own, called, '2026-11-30', DAY), 'ann'), '');
+  assert.equal(renderTally({ lessons: [1], rows: [] }, null), '');
+  assert.equal(renderTally(null, null), '');
+});
+
+test('renderTally: nothing from the data can inject markup', () => {
+  const html = renderTally({
+    lessons: [1],
+    rows: [{ student: { id: '<x>', name: '<b>Аня</b> · <i>nick</i>', avatar: '"><img src=x>' }, cells: [{ done: 1, total: 1 }], done: 1, total: 1 }],
+  }, '<x>');
+  assert.ok(!/<(?:b|i)\b|<img src=x/.test(html));
+});
+
+test('renderProgress: a bubble that opens the drawer; in the drawer the prize, the race, the table, a way to close', () => {
+  const html = renderProgress();
+  assert.ok(/<button class="fab" type="button" id="progress-fab" data-progress-open aria-haspopup="dialog" aria-controls="progress">/.test(html));
+  assert.ok(html.includes('Прогресс<span class="fab__more"> потока</span>'));
+  assert.ok(html.includes('<dialog class="drawer" id="progress" aria-labelledby="progress-title">'));
+  assert.ok(html.includes('id="progress-title" tabindex="-1" autofocus>Прогресс потока</h2>'));
+  assert.ok(html.includes('<button class="drawer__close" type="button" data-progress-close aria-label="Закрыть">'));
+  assert.ok(html.includes('забирает $100 на&nbsp;подписку'));
+  // The race goes first, the homework table after it
+  assert.ok(html.indexOf('id="race"') < html.indexOf('id="tally"'));
+  assert.ok(html.includes('<section class="tally" id="tally" aria-labelledby="tally-title" hidden></section>'));
+});
+
+test('hub.html: "Прогресс" in the menu opens the drawer, it is no anchor to a section', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+  assert.ok(page.includes('<button class="nav__btn" type="button" data-progress-open aria-haspopup="dialog" aria-controls="progress">Прогресс</button>'));
+  assert.ok(!page.includes('href="#progress"'));
 });
 
 test('renderDragon: every part of the rig has its layer file and its rule in the generated css', () => {
