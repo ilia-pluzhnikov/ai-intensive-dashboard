@@ -515,6 +515,12 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   gap: var(--space-lg) var(--space-xl);
   align-items: start;
 }
+/* points beside the clip: both titles on one line, the list level with the player */
+.brief--pair { row-gap: 0; }
+.brief--pair > .block__title { grid-column: 1; grid-row: 1; align-self: baseline; }
+.brief--pair > .brief__lead { grid-column: 2; grid-row: 1; align-self: baseline; margin: 0 0 var(--space-md); }
+.brief--pair > .list { grid-column: 1; grid-row: 2; }
+.brief--pair > .brief__clips { grid-column: 2; grid-row: 2; }
 .brief--solo { grid-template-columns: minmax(0, 1fr); }
 .brief--solo .list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .brief--solo .brief__clips { max-width: 640px; }
@@ -548,8 +554,9 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }
-/* the title opens the column, level with the first point on the left */
-.clip__title {
+/* a clip's title stands above its player */
+.clip__title,
+.brief__lead {
   margin-bottom: var(--space-sm);
   color: var(--color-text);
   font-family: var(--font-heading);
@@ -1286,6 +1293,13 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   .brief,
   .brief--solo .list { grid-template-columns: minmax(0, 1fr); }
   .brief__clips { max-width: 640px; }
+  /* one column: the title, the points, then the clip under its own title */
+  .brief--pair > .block__title,
+  .brief--pair > .brief__lead,
+  .brief--pair > .list,
+  .brief--pair > .brief__clips { grid-column: auto; grid-row: auto; }
+  .brief--pair > .list { margin-bottom: var(--space-lg); }
+  .brief--pair > .brief__lead { margin-bottom: var(--space-sm); }
   .extra { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
   .extra__text { padding: 0 var(--space-xs) var(--space-xs); }
   .chat { grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }

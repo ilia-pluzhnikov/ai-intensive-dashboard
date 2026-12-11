@@ -669,6 +669,28 @@ test('renderLesson: a text file downloads, a clip plays in place, a bad material
   assert.ok(html.includes('домашки нет'));
 });
 
+test('renderLesson: points beside a clip — its title heads the right column, on one line with the block title', () => {
+  const html = renderLesson({
+    n: 1,
+    title: 'Первый',
+    points: ['Главное'],
+    materials: [
+      { type: 'clip', title: 'Выжимка', note: 'Подпись', file: 'lesson-1-recap.mp4' },
+      { type: 'clip', title: 'Вторая', file: 'lesson-1-more.mp4' },
+    ],
+  }, {}, BASE);
+  assert.ok(html.includes('brief--pair'));
+  assert.ok(html.includes('<p class="brief__lead">Выжимка</p>'));
+  // the first clip is not titled twice, the next one keeps its own title
+  assert.ok(!html.includes('class="clip__title">Выжимка'));
+  assert.ok(html.includes('aria-label="Выжимка"'));
+  assert.ok(html.includes('class="clip__title">Вторая'));
+  // one column on a phone reads in source order: title, points, the clip's title, the player
+  const order = ['Коротко об', 'Главное', 'brief__lead', '<video'].map(s => html.indexOf(s));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.ok(html.includes('<p class="clip__note">Подпись</p>'));
+});
+
 test('renderLesson: nothing in the data can inject markup', () => {
   const html = renderLesson({
     n: 1,

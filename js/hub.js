@@ -627,14 +627,15 @@
           <p class="tabs__hint" id="tabs-hint" role="status"></p>`;
   }
 
-  function renderMaterial(material, base) {
+  /** titled: false when the clip's title already stands as the heading of its column */
+  function renderMaterial(material, base, titled = true) {
     const href = materialHref(material, base);
     if (!href) return '';
 
     if (material.type === 'clip') {
       return `
-        <figure class="clip">
-          <figcaption class="clip__title">${esc(material.title)}</figcaption>
+        <figure class="clip"${titled ? '' : ` aria-label="${esc(material.title)}"`}>
+          ${titled ? `<figcaption class="clip__title">${esc(material.title)}</figcaption>` : ''}
           <video controls preload="metadata" src="${esc(href)}"></video>
           ${material.note ? `<p class="clip__note">${esc(material.note)}</p>` : ''}
         </figure>`;
@@ -767,8 +768,11 @@
 
     const materials = lesson.materials || [];
     const tiles = materials.filter(m => m.type !== 'clip').map(m => renderMaterial(m, base)).join('');
-    const clips = materials.filter(m => m.type === 'clip').map(m => renderMaterial(m, base)).join('');
     const points = (lesson.points || []).map(p => `<li>${esc(p)}</li>`).join('');
+    const playable = materials.filter(m => m.type === 'clip' && materialHref(m, base));
+    // Points beside a clip: the first clip's title heads the right column, on one line with the block's title
+    const pair = Boolean(points) && playable.length > 0;
+    const clips = playable.map((m, i) => renderMaterial(m, base, !(pair && i === 0))).join('');
     const chapters = renderChapters(lesson);
 
     return `
@@ -784,10 +788,18 @@
         <h4 class="block__title">Материалы</h4>
         ${tiles ? `<div class="mats">${tiles}</div>` : ''}${chapters}
       </section>` : ''}
-      ${points || clips ? `
+      ${pair ? `
+      <section class="block">
+        <div class="brief brief--pair">
+          <h4 class="block__title">Коротко об&nbsp;уроке</h4>
+          <ul class="list">${points}</ul>
+          <p class="brief__lead">${esc(playable[0].title)}</p>
+          <div class="brief__clips">${clips}</div>
+        </div>
+      </section>` : points || clips ? `
       <section class="block">
         <h4 class="block__title">Коротко об&nbsp;уроке</h4>
-        <div class="brief${points && clips ? '' : ' brief--solo'}">
+        <div class="brief brief--solo">
           ${points ? `<ul class="list">${points}</ul>` : ''}
           ${clips ? `<div class="brief__clips">${clips}</div>` : ''}
         </div>
