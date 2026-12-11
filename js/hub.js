@@ -596,7 +596,7 @@
           <div>
             <p class="eyebrow">AI Advanced${hub.cohort ? ` · ${esc(hub.cohort)}` : ''}</p>
             <h1>Материалы потока</h1>
-            <p class="hero__lead">Записи созвонов, материалы к&nbsp;ним, домашки и&nbsp;гонка от&nbsp;дракона&nbsp;— всё по&nbsp;потоку в&nbsp;одном месте</p>
+            <p class="hero__lead">Записи созвонов, материалы к&nbsp;ним, домашки и&nbsp;прогресс потока&nbsp;— всё в&nbsp;одном месте</p>
           </div>
           ${card}
         </div>
@@ -999,11 +999,21 @@
 
   /**
    * Who the student is, asked under the tasks. Nobody chosen: the question; asked:
-   * everyone still running to choose from; chosen: a quiet way back
+   * everyone still running to choose from; chosen: whose marks these are — the face,
+   * the name and the nick, in a chip: no case to put the name in — and a quiet way back.
+   * `chosen` is the student, or just true when the page does not say who
    */
   function renderChooser(chosen, { people = [], picking = false } = {}) {
     if (chosen) {
-      return '<p class="tasks__me"><button class="text-btn" type="button" data-me-reset>Это не&nbsp;я</button></p>';
+      const back = '<button class="text-btn" type="button" data-me-reset>Это не&nbsp;я</button>';
+      if (typeof chosen !== 'object') return `<p class="tasks__me">${back}</p>`;
+      const [first, nick] = String(chosen.name || '').split(' · ');
+      return `
+        <p class="tasks__me tasks__me--chosen">
+          <span class="tasks__for">Отметки показаны для:</span>
+          <span class="me-chip"><span class="who__face" aria-hidden="true">${avatarFace(chosen)}</span><span class="me-chip__name">${esc(first.trim())}${nick ? ` <span class="who__nick">${esc(nick.trim())}</span>` : ''}</span></span>
+          ${back}
+        </p>`;
     }
     if (!people.length) return '';
     if (!picking) {
@@ -1037,7 +1047,7 @@
           </li>`).join('');
     // Bonus tasks stay out of the tally, as they stay out of the race's maximum
     const required = tasks.filter(task => !task.optional);
-    const title = '<h4 class="block__title" tabindex="-1">В зачёт гонки</h4>';
+    const title = '<h4 class="block__title" tabindex="-1">В зачёт прогресса</h4>';
     const head = marks && required.length ? `<div class="block__head">
           ${title}
           <span class="pill">Засчитано ${required.filter(task => marks.has(String(task.id))).length} из ${required.length}</span>
@@ -1046,7 +1056,7 @@
       <section class="block tasks">
         ${head}
         <ul class="tasks__list">${rows}
-        </ul>${chooser ? renderChooser(Boolean(marks), chooser) : ''}
+        </ul>${chooser ? renderChooser(marks ? chooser.me || true : null, chooser) : ''}
         <p class="tasks__note">Засчитывает Илья после проверки сдачи</p>
       </section>`;
   }
@@ -1298,7 +1308,7 @@
           <div class="gate__card">
             <h1>Страница для учеников потока</h1>
             <p>Материалы открываются по&nbsp;ссылке из&nbsp;чата потока. ${why}</p>
-            <a class="btn btn--secondary btn--sm" href="./">Посмотреть гонку от&nbsp;дракона</a>
+            <a class="btn btn--secondary btn--sm" href="./">Посмотреть прогресс потока</a>
           </div>
         </div>
       </section>`;
@@ -1376,7 +1386,7 @@
       return;
     }
     if (otherCohort(cohort, data.cohort)) {
-      race.innerHTML = '<p class="race__note">Гонка этого потока завершена</p>';
+      race.innerHTML = '<p class="race__note">Этот поток завершён&nbsp;— его прогресс здесь больше не&nbsp;показывается</p>';
       return;
     }
     const now = raceNow(params);
@@ -1465,7 +1475,7 @@
     };
 
     // The lesson's tasks with the chosen student's marks and the question of who they are
-    const tasksHtml = (data, n) => renderTasks(lessonTasks(data, n), marksOf(data), { people: choosable(data), picking });
+    const tasksHtml = (data, n) => renderTasks(lessonTasks(data, n), marksOf(data), { people: choosable(data), picking, me: findMe(data, me) });
     const refreshTasks = data => {
       const block = panel.querySelector('.tasks');
       if (block) block.outerHTML = tasksHtml(data, current);

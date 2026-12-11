@@ -806,6 +806,20 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
 .tasks__me { margin: var(--space-sm) 0 0; }
 .text-btn.tasks__ask { color: var(--color-peach); text-decoration-color: rgba(255, 185, 135, 0.45); font-size: 0.9375rem; }
 .tasks__me [data-me-reset] { font-weight: 400; color: var(--color-text-dim); }
+/* chosen: whose marks these are — a chip with the face and the name — and the way back */
+.tasks__me--chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; font-size: 0.9rem; color: var(--color-text-dim); }
+.me-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.2rem 0.75rem 0.2rem 0.25rem;
+  border: 1px solid rgba(255, 185, 135, 0.35);
+  border-radius: var(--radius-xl);
+  background: rgba(255, 119, 21, 0.1);
+  color: var(--color-text);
+}
+.me-chip .who__face { width: 26px; height: 26px; font-size: 0.75rem; }
+.me-chip__name { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .who {
   max-width: 760px;
   margin-top: var(--space-sm);

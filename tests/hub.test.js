@@ -185,7 +185,7 @@ test('renderGate: a dead link and no link at all read differently, both lead to 
   assert.ok(!none.includes('перестала'));
   for (const html of [dead, none]) {
     assert.ok(html.includes('class="gate__card"'));
-    assert.ok(html.includes('Посмотреть гонку от&nbsp;дракона'));
+    assert.ok(html.includes('Посмотреть прогресс потока'));
   }
 });
 
@@ -970,7 +970,7 @@ test('lessonTasks: no data or odd data — no tasks, nothing thrown', () => {
 
 test('renderTasks: a heading, a row per task with its id and points, a bonus mark on the optional ones', () => {
   const html = renderTasks(lessonTasks(scored, 1).concat(lessonTasks(scored, 2)));
-  assert.ok(html.includes('<h4 class="block__title" tabindex="-1">В зачёт гонки</h4>'));
+  assert.ok(html.includes('<h4 class="block__title" tabindex="-1">В зачёт прогресса</h4>'));
   assert.equal((html.match(/<li class="task" data-task="/g) || []).length, 4);
   assert.equal((html.match(/<span class="task__mark" aria-hidden="true"><\/span>/g) || []).length, 4);
   assert.ok(/data-task="idea">[\s\S]*★ Идея сформулирована[\s\S]*<span class="task__pts">\+2<\/span>/.test(html));
@@ -1005,7 +1005,7 @@ test('renderTasks: with the student\'s marks every row says marked or not, in a 
 
 test('renderTasks: the tally above the list counts the required tasks only', () => {
   const html = renderTasks(lessonTasks(scored, 1).concat(lessonTasks(scored, 2)), ['idea', 'md']);
-  assert.ok(/<div class="block__head">\s*<h4 class="block__title" tabindex="-1">В зачёт гонки<\/h4>\s*<span class="pill">Засчитано 1 из 3<\/span>\s*<\/div>/.test(html));
+  assert.ok(/<div class="block__head">\s*<h4 class="block__title" tabindex="-1">В зачёт прогресса<\/h4>\s*<span class="pill">Засчитано 1 из 3<\/span>\s*<\/div>/.test(html));
   assert.ok(html.indexOf('Засчитано 1 из 3') < html.indexOf('class="tasks__list"'));
   assert.ok(renderTasks(lessonTasks(scored, 1), []).includes('<span class="pill">Засчитано 0 из 3</span>'));
 });
@@ -1148,13 +1148,28 @@ test('renderChooser: nobody chosen — the question; asked — the names; chosen
   assert.ok(!open.includes('data-me-ask'));
   const chosen = renderChooser(true, { people });
   assert.ok(chosen.includes('data-me-reset') && chosen.includes('Это не&nbsp;я'));
+  assert.ok(!chosen.includes('me-chip'));
   // nobody to choose — nothing to ask
   assert.equal(renderChooser(false, { people: [] }), '');
+});
+
+test('renderChooser: chosen — says whose marks these are: the face, the name and the nick, then the way back', () => {
+  const html = renderChooser(own.students[0], { people: choosable(own) });
+  assert.ok(html.includes('<span class="tasks__for">Отметки показаны для:</span>'));
+  assert.ok(html.includes('<span class="me-chip__name">Аня <span class="who__nick">ann_nick</span></span>'));
+  assert.ok(html.includes('<img src="./assets/avatars/Avatar%20Female%201.webp" alt="" loading="lazy">'));
+  assert.ok(html.indexOf('me-chip') < html.indexOf('data-me-reset'));
+  assert.ok(!html.includes('data-me-ask') && !html.includes('data-me="'));
+  // No nick, no avatar file: the first letter stands for the face
+  const bob = renderChooser(own.students[1], { people: choosable(own) });
+  assert.ok(bob.includes('<span class="me-chip__name">Боб</span>') && bob.includes('aria-hidden="true">Б</span>'));
 });
 
 test('renderChooser: nothing from the data can inject markup', () => {
   const html = renderChooser(false, { people: [{ id: '"><img src=x>', name: '<b>Дан</b> · <i>nick</i>', avatar: 'x.png" onerror="1' }], picking: true });
   assert.ok(!/<(?:b|i)\b/.test(html) && !html.includes('<img src=x>') && !html.includes('onerror'));
+  const chosen = renderChooser({ id: 'x', name: '<b>Дан</b> · <i>nick</i>', avatar: 'x.png" onerror="1' });
+  assert.ok(chosen.includes('me-chip') && !/<(?:b|i)\b/.test(chosen) && !chosen.includes('onerror'));
 });
 
 test('renderTasks: the chooser sits under the list, the note about who counts stays last', () => {
@@ -1164,6 +1179,12 @@ test('renderTasks: the chooser sits under the list, the note about who counts st
   assert.ok(asked.indexOf('data-me-ask') < asked.indexOf('tasks__note'));
   const mine = renderTasks(tasks, ['idea'], { people: choosable(own) });
   assert.ok(mine.includes('data-me-reset') && !mine.includes('data-me-ask'));
+  // Told who it is, the block names them above the way back
+  const named = renderTasks(tasks, ['idea'], { people: choosable(own), me: own.students[0] });
+  assert.ok(named.indexOf('me-chip') > named.indexOf('class="tasks__list"'));
+  assert.ok(named.includes('Аня <span class="who__nick">ann_nick</span>'));
+  // No marks given — nobody named, whoever is passed
+  assert.ok(!renderTasks(tasks, null, { people: choosable(own), me: own.students[0] }).includes('me-chip'));
 });
 
 test('renderRace: every lane names its student for the choice of oneself, the look stays', () => {
