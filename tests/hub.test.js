@@ -903,9 +903,15 @@ test('renderRace: after the last day the track is over and says what it shows', 
   assert.ok(!running.includes('Поток завершён'));
   const over = renderRace(race, new Date('2027-01-10T12:00:00'));
   assert.ok(over.includes('<div class="race__track is-over" '));
-  const legend = over.indexOf('class="race__legend"');
+  const track = over.indexOf('class="race__track');
   const note = over.indexOf('<p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;25 декабря</p>');
-  assert.ok(legend > 0 && note > legend);
+  assert.ok(track > 0 && note > track);
+});
+
+test('renderRace: no legend under the track, the prize line closes the block', () => {
+  const html = renderRace(race, new Date('2026-12-20T12:00:00'));
+  assert.ok(!html.includes('race__legend'));
+  assert.ok(html.trim().endsWith('</p>') && html.lastIndexOf('race__prize') > html.lastIndexOf('race__field'));
 });
 
 test('otherCohort: only two names that differ make the race someone else\'s', () => {

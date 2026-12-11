@@ -1138,25 +1138,8 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
 .race.is-waiting .race__heat { width: var(--gutter); }
 .race.is-waiting .race__dragon { left: calc(-1 * var(--gutter)); }
 
-.race__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-md);
-  margin-top: var(--space-sm);
-  padding: 0 var(--space-xs);
-  font-size: 0.8125rem;
-  color: var(--color-text-dim);
-}
-.race__legend li { --ring: rgba(255, 255, 255, 0.3); display: inline-flex; align-items: center; gap: 0.45rem; }
-.race__legend li::before {
-  content: "";
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 2px solid var(--ring);
-}
 .race__over {
-  margin: var(--space-xs) 0 0;
+  margin: var(--space-sm) 0 0;
   padding: 0 var(--space-xs);
   font-size: 0.8125rem;
   color: var(--color-text-dim);

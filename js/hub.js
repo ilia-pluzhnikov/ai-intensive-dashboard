@@ -920,12 +920,7 @@
           <div class="race__dragon">${renderDragon(dragon)}
           </div>
         </div>
-      </div>
-      <ul class="race__legend">
-        <li class="state-fresh">${STATE_NOTES.fresh}</li>
-        <li class="state-stressed">${STATE_NOTES.stressed}</li>
-        <li class="state-bitten">${STATE_NOTES.bitten}</li>
-      </ul>${over ? `
+      </div>${over ? `
       <p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;${formatDate(data.endDate)}</p>` : ''}
       <p class="race__prize"><img src="assets/hub/gift.webp" alt="" aria-hidden="true">${PRIZE}</p>`;
   }
