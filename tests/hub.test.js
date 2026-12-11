@@ -665,6 +665,7 @@ test('renderLesson: a text file downloads, a clip plays in place, a bad material
   assert.ok(html.includes(`<video controls preload="metadata" src="${BASE}files/lesson-1-recap.mp4">`));
   // the clip's title stands above its player, not under it
   assert.ok(html.indexOf('class="clip__title">Выжимка') < html.indexOf('<video'));
+  assert.ok(!html.includes('clip__note'), 'no note in the data — no empty line for it');
   assert.ok(!html.includes('Плохая'));
   assert.ok(html.includes('домашки нет'));
 });
@@ -685,10 +686,10 @@ test('renderLesson: points beside a clip — its title heads the right column, o
   assert.ok(!html.includes('class="clip__title">Выжимка'));
   assert.ok(html.includes('aria-label="Выжимка"'));
   assert.ok(html.includes('class="clip__title">Вторая'));
-  // one column on a phone reads in source order: title, points, the clip's title, the player
-  const order = ['Коротко об', 'Главное', 'brief__lead', '<video'].map(s => html.indexOf(s));
+  // one column on a phone reads in source order: title, points, the clip's title, its note, the player
+  const order = ['Коротко об', 'Главное', 'brief__lead', 'Подпись', '<video'].map(s => html.indexOf(s));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.ok(html.includes('<p class="clip__note">Подпись</p>'));
+  assert.ok(html.includes('<span class="clip__note">Подпись</span>'));
 });
 
 test('renderLesson: nothing in the data can inject markup', () => {

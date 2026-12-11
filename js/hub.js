@@ -633,11 +633,15 @@
     if (!href) return '';
 
     if (material.type === 'clip') {
+      // Title, then what it is, then the player
+      const caption = [
+        titled ? `<strong class="clip__title">${esc(material.title)}</strong>` : '',
+        material.note ? `<span class="clip__note">${esc(material.note)}</span>` : '',
+      ].join('');
       return `
         <figure class="clip"${titled ? '' : ` aria-label="${esc(material.title)}"`}>
-          ${titled ? `<figcaption class="clip__title">${esc(material.title)}</figcaption>` : ''}
+          ${caption ? `<figcaption class="clip__caption">${caption}</figcaption>` : ''}
           <video controls preload="metadata" src="${esc(href)}"></video>
-          ${material.note ? `<p class="clip__note">${esc(material.note)}</p>` : ''}
         </figure>`;
     }
 
