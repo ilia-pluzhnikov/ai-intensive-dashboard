@@ -306,7 +306,7 @@ def check(hub, directory, today=None):
     ours, theirs = str(hub.get("cohort") or "").strip(), race_cohort()
     if ours and theirs and ours != theirs:
         warnings.append(f"cohort: «{ours}», а в data/cohort-1.json — «{theirs}»: "
-                        "гонку, «Это я» и «В зачёт гонки» страница не покажет")
+                        "прогресс потока, выбор себя и «В зачёт прогресса» страница не покажет")
     author = hub.get("author")
     if author is not None:
         if not isinstance(author, dict):

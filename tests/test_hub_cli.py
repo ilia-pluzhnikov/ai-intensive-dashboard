@@ -515,7 +515,7 @@ class CheckTest(CliTest):
 
     def test_cohort_must_match_the_race_data(self):
         # Как otherCohort в js/hub.js: с другим названием потока страница прячет гонку
-        self.assert_warning(lambda d: d.update(cohort="Поток #N"), "cohort", "«Поток #N»", "«Поток #0»", "гонк")
+        self.assert_warning(lambda d: d.update(cohort="Поток #N"), "cohort", "«Поток #N»", "«Поток #0»", "«В зачёт прогресса»")
         self.assertEqual(self.check(lambda d: d.update(cohort=" Поток #0 "))[1], [])
         self.race.unlink()
         self.assertEqual(self.check(lambda d: d.update(cohort="Поток #N"))[1], [])
