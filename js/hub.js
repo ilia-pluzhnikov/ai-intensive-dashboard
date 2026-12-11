@@ -835,7 +835,7 @@
   /**
    * The cohort's progress lives off the page: a bubble in the corner opens a drawer —
    * from the side on a computer, from below on a phone — with the prize, the race, the
-   * chosen student's card and the homework by lesson. The race is drawn into it at once;
+   * chosen student's card and the checkin table. The race is drawn into it at once;
    * the dragon runs in when the drawer first opens and shoots only while it is open
    */
   function renderProgress() {
@@ -855,8 +855,7 @@
         </div>
         <div class="drawer__body">
           <div class="race" id="race" aria-busy="true"><p class="race__note">Собираю трек…</p></div>
-          <section class="tally" id="tally" aria-labelledby="tally-title" hidden></section>
-          <p class="race__more"><a class="text-btn" href="./" ${EXTERNAL}>Таблица чекинов по&nbsp;заданиям ${icon('out')}</a></p>
+          <section class="checks" id="checks" aria-labelledby="checks-title" hidden></section>
         </div>
       </dialog>`;
   }
@@ -1079,70 +1078,107 @@
     return new Set((Array.isArray(checkins) ? checkins : []).map(String));
   }
 
-  /**
-   * Homework by lesson for everyone still running: how many of each due lesson's
-   * required tasks have a mark (the lessons missingTasks asks about). Rows go as on
-   * the track, the leader first; a lesson with no required tasks gets no column
-   */
-  function homeworkTally(data, lessons, today, now) {
-    const columns = dueLessons(lessons, today)
-      .map(n => ({ n, tasks: lessonTasks(data, n).filter(task => !task.optional) }))
-      .filter(column => column.tasks.length);
-    const rows = Race.standings(data, now)
-      .filter(row => row.state !== 'dropped')
-      .map(row => {
-        const done = doneSet(data, row.student.id);
-        const cells = columns.map(column => ({
-          done: column.tasks.filter(task => done.has(task.id)).length,
-          total: column.tasks.length,
-        }));
-        return {
-          student: row.student,
-          cells,
-          done: cells.reduce((sum, cell) => sum + cell.done, 0),
-          total: cells.reduce((sum, cell) => sum + cell.total, 0),
-        };
-      });
-    return { lessons: columns.map(column => column.n), rows };
+  /** The lesson a section of the race belongs to: its own call ("call-3") or the call it follows */
+  function sectionLesson(section) {
+    const ref = section && (section.type === 'call' ? section.id : section.after);
+    const match = /^call-(\d+)$/.exec(String(ref || ''));
+    return match ? Number(match[1]) : null;
   }
 
-  /** "2 из 3" in a cell: all done — green with a tick, some — peach, none — dim */
-  function renderTallyCell(done, total) {
-    const level = done >= total ? 'full' : done > 0 ? 'some' : 'none';
-    return `<td class="tally__cell is-${level}">${level === 'full' ? icon('done') : ''}`
-      + `<span aria-hidden="true">${done}/${total}</span><span class="sr-only">${done} из ${total}</span></td>`;
+  /** A section's label: its title from the data; untitled — what it is by its lesson */
+  function sectionLabel(section) {
+    const title = String(section.title || '').trim();
+    const n = sectionLesson(section);
+    const label = title || (n === null ? 'Задания' : section.type === 'call' ? `Созвон #${n}` : `Домашка после созвона #${n}`);
+    const date = section.type === 'call' && section.date ? ` · ${String(section.date).trim()}` : '';
+    return esc(label + date);
   }
 
-  /**
-   * The homework table in the drawer: a row per student, a column per due lesson,
-   * the sum at the end; the chosen student's row is lit and says "ты". Nothing due
-   * yet or nobody running — nothing to show
-   */
-  function renderTally(tally, meId) {
-    if (!tally || !tally.lessons.length || !tally.rows.length) return '';
-    const head = tally.lessons
-      .map(n => `<th scope="col"><span class="tally__word">Урок </span>${Number(n)}</th>`).join('');
-    const rows = tally.rows.map(row => {
-      const [first, nick] = String(row.student.name || '').split(' · ');
-      const mine = meId !== null && meId !== undefined && String(row.student.id) === String(meId);
-      return `
-            <tr${mine ? ' class="is-me"' : ''}>
-              <th scope="row"><span class="tally__who">
-                <span class="tally__face" aria-hidden="true">${avatarFace(row.student)}</span>
-                <span class="tally__name">${esc(first.trim())}${nick ? ` <span class="tally__nick">${esc(nick.trim())}</span>` : ''}</span>${mine ? '<span class="race__you">ты</span>' : ''}
-              </span></th>
-              ${row.cells.map(cell => renderTallyCell(cell.done, cell.total)).join('')}
-              <td class="tally__sum"><span aria-hidden="true">${row.done}/${row.total}</span><span class="sr-only">${row.done} из ${row.total}</span></td>
-            </tr>`;
-    }).join('');
+  /** Everyone still running: the chosen student first, then as on the track, the leader first */
+  function checkPeople(data, now, meId) {
+    const rows = Race.standings(data, now).filter(row => row.state !== 'dropped');
+    const isMe = row => meId !== null && meId !== undefined && String(row.student.id) === String(meId);
+    return [...rows.filter(isMe), ...rows.filter(row => !isMe(row))];
+  }
+
+  /** A student's column head: the face, the name, the nick (or "ты"), the points */
+  function renderCheckPerson(row, points, max, mine) {
+    const [first, nick] = String(row.student.name || '').split(' · ');
+    const second = mine ? '<span class="race__you">ты</span>' : nick ? esc(nick.trim()) : '';
     return `
-        <h3 class="tally__title" id="tally-title">Домашки по&nbsp;урокам</h3>
-        <p class="tally__lead">Сколько обязательных заданий урока уже засчитано</p>
-        <div class="tally__scroll" role="region" aria-labelledby="tally-title" tabindex="0">
-          <table class="tally__table">
-            <thead><tr><th scope="col"><span class="sr-only">Ученик</span></th>${head}<th scope="col">Всего</th></tr></thead>
-            <tbody>${rows}
-            </tbody>
+              <th scope="col" class="checks__person${mine ? ' is-me' : ''}" title="${esc(String(row.student.name || '').trim())}">
+                <span class="checks__face" aria-hidden="true">${avatarFace(row.student)}</span>
+                <span class="checks__name">${esc(first.trim())}</span>
+                <span class="checks__nick">${second}</span>
+                <span class="checks__pts">${Number(points) || 0}/${Number(max) || 0}<span class="sr-only"> очков</span></span>
+              </th>`;
+  }
+
+  /**
+   * The checkin table in the drawer: every task of the cohort, by week and by call,
+   * against everyone still running — a tick where Илья has marked it. The chosen
+   * student's column goes first and is lit. Tasks of a lesson whose call has not
+   * come yet (its date in hub.json after today, Moscow time) are dimmed: an empty
+   * mark there is no debt. Nobody running — nothing to show
+   */
+  function renderChecks(data, { me = null, today = '', lessons = [], now } = {}) {
+    const people = data && Array.isArray(data.students) ? checkPeople(data, now, me) : [];
+    if (!people.length) return '';
+    const max = Race.maxPoints(data);
+    const marks = people.map(row => doneSet(data, row.student.id));
+    const mine = people.map(row => me !== null && me !== undefined && String(row.student.id) === String(me));
+    const span = people.length + 1;
+    const dates = new Map((Array.isArray(lessons) ? lessons : [])
+      .filter(lesson => lesson && ISO_RE.test(lesson.date || ''))
+      .map(lesson => [Number(lesson.n), lesson.date]));
+    const ahead = n => n !== null && dates.has(n) && ISO_RE.test(today || '') && dates.get(n) > today;
+
+    const head = people.map((row, i) => renderCheckPerson(row, Race.studentPoints(data, row.student.id), max, mine[i])).join('');
+    const cell = (done, lit) => `<td class="checks__cell${lit ? ' is-me' : ''}${done ? ' is-done' : ''}">`
+      + `${done ? icon('done') : '<span class="checks__dot" aria-hidden="true"></span>'}`
+      + `<span class="sr-only">${done ? 'засчитано' : 'нет'}</span></td>`;
+
+    const groups = (Array.isArray(data.weeks) ? data.weeks : []).map(week => {
+      const sections = ((week && week.sections) || []).map(section => {
+        const tasks = ((section && section.tasks) || [])
+          .filter(task => task && task.id !== undefined && task.id !== null && task.id !== '');
+        if (!tasks.length) return '';
+        const later = ahead(sectionLesson(section));
+        const rows = tasks.map(task => {
+          const id = String(task.id);
+          const points = Number(task.points);
+          return `
+            <tr class="checks__row">
+              <th scope="row" class="checks__task"><span class="checks__line">
+                <span class="checks__what">${esc(task.title || '')}</span>
+                <span class="checks__meta">${task.optional ? '<span class="kind-label">бонус</span>' : ''}<span class="task__pts">+${Number.isFinite(points) ? points : 0}</span></span>
+              </span></th>
+              ${people.map((row, i) => cell(marks[i].has(id), mine[i])).join('')}
+            </tr>`;
+        }).join('');
+        return `
+          <tbody class="checks__group${later ? ' is-ahead' : ''}">
+            <tr class="checks__section"><th scope="rowgroup" colspan="${span}"><span class="checks__label">${sectionLabel(section)}${later ? ' <span class="checks__soon">впереди</span>' : ''}</span></th></tr>${rows}
+          </tbody>`;
+      }).join('');
+      if (!sections) return '';
+      const title = String((week && week.title) || '').trim();
+      return `
+          <tbody class="checks__week">
+            <tr><th scope="rowgroup" colspan="${span}"><span class="checks__label">Неделя ${esc(week.week)}${title ? ` · ${esc(title)}` : ''}</span></th></tr>
+          </tbody>${sections}`;
+    }).join('');
+
+    return `
+        <h3 class="checks__title" id="checks-title">Таблица чекинов</h3>
+        <p class="checks__lead">Все задания потока и&nbsp;что из&nbsp;них кому засчитано</p>
+        <div class="checks__scroll" role="region" aria-labelledby="checks-title" tabindex="0">
+          <table class="checks__table">
+            <thead>
+              <tr>
+                <th scope="col" class="checks__corner"><span class="sr-only">Задание</span></th>${head}
+              </tr>
+            </thead>${groups}
           </table>
         </div>`;
   }
@@ -1649,8 +1685,8 @@
 
     /**
      * The chosen student in the drawer, once the track is drawn: their lane gets a band and
-     * "ты", the card under the race says how they do and what is left to hand in, their row
-     * in the homework table is lit; in danger the bubble shows a dot of the danger's colour.
+     * "ты", the card under the race says how they do and what is left to hand in, their column
+     * leads the checkin table, lit; in danger the bubble shows a dot of the danger's colour.
      * Who they are is asked under the lesson's tasks (whoAmI)
      */
     const mountMe = data => {
@@ -1659,8 +1695,7 @@
       const day = raceNow(params);
       race.insertAdjacentHTML('afterend', '<section class="me-card" aria-label="Твой прогресс" hidden></section>');
       const card = race.nextElementSibling;
-      const tally = main.querySelector('#tally');
-      const counts = homeworkTally(data, lessons, now.date, day);
+      const checks = main.querySelector('#checks');
       const alarm = fab.querySelector('.fab__alarm');
 
       paintMe = () => {
@@ -1682,8 +1717,8 @@
           over: Race.isOver(data, day),
           missing: missingTasks(data, student.id, lessons, now.date),
         }) : '';
-        tally.innerHTML = renderTally(counts, student ? student.id : null);
-        tally.hidden = !tally.innerHTML;
+        checks.innerHTML = renderChecks(data, { me: student ? student.id : null, today: now.date, lessons, now: day });
+        checks.hidden = !checks.innerHTML;
         const state = student ? Race.studentState(data, student.id, day) : '';
         const danger = (state === 'stressed' || state === 'bitten') && !Race.isOver(data, day);
         alarm.hidden = !danger;
@@ -1875,7 +1910,7 @@
   const api = {
     lessonTasks, renderTasks,
     missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
-    renderProgress, homeworkTally, renderTally,
+    renderProgress, renderChecks, sectionLesson,
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,

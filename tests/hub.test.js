@@ -5,7 +5,7 @@ const path = require('node:path');
 const {
   lessonTasks, renderTasks,
   missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
-  renderProgress, homeworkTally, renderTally,
+  renderProgress, renderChecks, sectionLesson,
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
   materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
@@ -1245,74 +1245,103 @@ test('renderMeCard: nothing from the data can inject markup', () => {
   assert.ok(!/<(?:b|i|u|img|script)\b/.test(html));
 });
 
-// The tally counts the race day: the standings put the leader first
+// The checkin table counts the race day: the standings put the leader first
 const DAY = new Date('2026-12-10T12:00:00');
+const checks = (over = {}) => renderChecks(own, { today: '2026-12-10', lessons: called, now: DAY, ...over });
+// A student's column: the n-th cell (from 0) of every task row
+const column = (html, n) => [...html.matchAll(/<tr class="checks__row">([\s\S]*?)<\/tr>/g)]
+  .map(match => [...match[1].matchAll(/<td class="checks__cell([^"]*)"/g)][n][1]);
 
-test('homeworkTally: a column per due lesson, a row per runner — the leader first, the dropped left out', () => {
-  const tally = homeworkTally(own, called, '2026-12-10', DAY);
-  assert.deepEqual(tally.lessons, [1, 2, 3]);
-  assert.deepEqual(tally.rows.map(row => row.student.id), ['bob', 'ann']);
-  // Lesson 1 asks for two tasks: its bonus task is not counted
-  assert.deepEqual(tally.rows[1].cells, [{ done: 1, total: 2 }, { done: 1, total: 1 }, { done: 0, total: 1 }]);
-  assert.deepEqual([tally.rows[1].done, tally.rows[1].total], [2, 4]);
-  assert.deepEqual(tally.rows[0].cells.map(cell => cell.done), [2, 1, 1]);
-  assert.deepEqual([tally.rows[0].done, tally.rows[0].total], [4, 4]);
+test('sectionLesson: a call by its id, homework by the call it follows, anything else — none', () => {
+  assert.equal(sectionLesson({ type: 'call', id: 'call-3' }), 3);
+  assert.equal(sectionLesson({ type: 'homework', after: 'call-7' }), 7);
+  assert.equal(sectionLesson({ type: 'call', id: 'consultation' }), null);
+  assert.equal(sectionLesson({ type: 'homework' }), null);
+  assert.equal(sectionLesson(null), null);
 });
 
-test('homeworkTally: the lessons are those missingTasks asks about — open on the hub, their day come', () => {
-  assert.deepEqual(homeworkTally(own, called, '2026-12-07', DAY).lessons, [1, 2]);
-  assert.deepEqual(homeworkTally(own, called, '2026-12-11', DAY).lessons, [1, 2, 3]);
-  assert.deepEqual(homeworkTally(own, opened, '2026-12-11', DAY).lessons, [1, 2, 3, 4]);
-  assert.deepEqual(homeworkTally(own, called, '2026-11-30', DAY).lessons, []);
-  assert.deepEqual(homeworkTally(own, null, '2026-12-10', DAY).lessons, []);
+test('renderChecks: a column per runner — the leader first, the dropped left out — with the points', () => {
+  const html = checks();
+  const heads = [...html.matchAll(/<th scope="col" class="checks__person[^"]*" title="([^"]*)">/g)].map(match => match[1]);
+  assert.deepEqual(heads, ['Боб', 'Аня · ann_nick']);
+  assert.ok(html.includes('<span class="checks__name">Аня</span>\n                <span class="checks__nick">ann_nick</span>'));
+  const max = Race.maxPoints(own);
+  assert.ok(html.includes(`${Race.studentPoints(own, 'ann')}/${max}<span class="sr-only"> очков</span>`));
+  assert.ok(!html.includes('Гена'));
 });
 
-test('homeworkTally: a lesson of bonus tasks only gets no column; a student with no list has nothing done', () => {
-  const bonusOnly = {
-    ...own,
-    weeks: [...own.weeks, { week: 3, sections: [
-      { type: 'homework', after: 'call-5', tasks: [{ id: 'extra', title: 'Бонус', points: 1, optional: true }] },
+test('renderChecks: every task with an id, by week and by section; a tick where it is marked', () => {
+  const html = checks();
+  const rows = [...html.matchAll(/<tr class="checks__row">/g)].length;
+  assert.equal(rows, 8);
+  // Боб is the first column: acc, idea, md, git — four ticks
+  assert.deepEqual(column(html, 0).map(cls => cls.includes('is-done')), [false, true, true, false, true, true, false, false]);
+  assert.equal((html.match(/<span class="sr-only">засчитано<\/span>/g) || []).length, 6);
+  assert.ok(html.includes('<span class="checks__label">Неделя 1</span>'));
+  assert.ok(html.includes('<span class="checks__label">Созвон #1</span>'));
+  assert.ok(html.includes('<span class="checks__label">Домашка после созвона #2</span>'));
+  assert.ok(html.includes('<span class="checks__label">Без созвона</span>'));
+  assert.ok(/Бонусное<\/span>\s*<span class="checks__meta"><span class="kind-label">бонус<\/span><span class="task__pts">\+2<\/span>/.test(html));
+});
+
+test('renderChecks: titles, weeks and dates from the data; a call shows its date', () => {
+  const titled = { ...own, weeks: [{ week: 1, title: 'НАСТРОЙКА', sections: [
+    { type: 'call', id: 'call-1', title: 'СОЗВОН #1', date: '1 декабря', tasks: [{ id: 'p', title: 'Был', points: 1 }] },
+  ] }] };
+  const html = renderChecks(titled, { now: DAY });
+  assert.ok(html.includes('<span class="checks__label">Неделя 1 · НАСТРОЙКА</span>'));
+  assert.ok(html.includes('<span class="checks__label">СОЗВОН #1 · 1 декабря</span>'));
+});
+
+test('renderChecks: the chosen student goes first, lit, with "ты" instead of the nick', () => {
+  const html = checks({ me: 'ann' });
+  const heads = [...html.matchAll(/<th scope="col" class="checks__person([^"]*)" title="([^"]*)">/g)];
+  assert.deepEqual(heads.map(match => [match[1], match[2]]), [[' is-me', 'Аня · ann_nick'], ['', 'Боб']]);
+  assert.ok(html.includes('<span class="checks__nick"><span class="race__you">ты</span></span>'));
+  assert.ok(column(html, 0).every(cls => cls.includes('is-me')));
+  assert.ok(column(html, 1).every(cls => !cls.includes('is-me')));
+  // Nobody chosen, a dropped one or an unknown id: nobody is lit
+  for (const me of [null, 'gone', 'nobody']) assert.ok(!checks({ me }).includes('is-me'), String(me));
+});
+
+test('renderChecks: a lesson whose call has not come yet is dimmed and says so; a section of no lesson never', () => {
+  const html = checks();
+  const groups = [...html.matchAll(/<tbody class="checks__group([^"]*)">\s*<tr class="checks__section"><th[^>]*><span class="checks__label">([^<]*)/g)]
+    .map(match => [match[2].trim(), match[1]]);
+  assert.deepEqual(groups, [
+    ['Созвон #1', ''], ['Домашка после созвона #1', ''], ['Домашка после созвона #2', ''],
+    ['Домашка после созвона #3', ''], ['Без созвона', ''], ['Домашка после созвона #4', ' is-ahead'],
+  ]);
+  assert.equal((html.match(/checks__soon/g) || []).length, 1);
+  // On the day of the call it is no longer ahead
+  assert.ok(!checks({ today: '2026-12-11' }).includes('is-ahead'));
+  // No day or no dates: nothing is dimmed
+  assert.ok(!checks({ today: '' }).includes('is-ahead'));
+  assert.ok(!checks({ lessons: null }).includes('is-ahead'));
+});
+
+test('renderChecks: nobody running or no data — nothing; odd tasks are skipped, never a throw', () => {
+  assert.equal(renderChecks({ ...own, students: [own.students[2]] }, { now: DAY }), '');
+  assert.equal(renderChecks(null, { now: DAY }), '');
+  // The race reads the same data: what it survives, the table survives too
+  const odd = { ...own, weeks: [{ week: 1, sections: [{ type: 'call' }, { type: 'homework', tasks: [{ title: 'без id' }, { id: '' }] }] }, {}] };
+  assert.equal(renderChecks(odd, { now: DAY }).includes('checks__row'), false);
+});
+
+test('renderChecks: nothing from the data can inject markup', () => {
+  const evil = {
+    students: [{ id: '<x>', name: '<b>Аня</b> · <i>nick</i>', avatar: '"><img src=x>' }],
+    weeks: [{ week: '<b>1</b>', title: '<i>w</i>', sections: [
+      { type: 'call', id: 'call-1', title: '<b>t</b>', date: '<i>d</i>', tasks: [{ id: '<x>', title: '<img src=x onerror=alert(1)>', points: '<u>2</u>' }] },
     ] }],
-    checkins: { bob: own.checkins.bob },
+    checkins: { '<x>': ['<x>'] },
   };
-  const lessons = [...called, { n: 5, date: '2026-12-09', homework: { text: 'Бонус' } }];
-  const tally = homeworkTally(bonusOnly, lessons, '2026-12-10', DAY);
-  assert.deepEqual(tally.lessons, [1, 2, 3]);
-  const ann = tally.rows.find(row => row.student.id === 'ann');
-  assert.deepEqual(ann.cells.map(cell => cell.done), [0, 0, 0]);
+  const html = renderChecks(evil, { me: '<x>', now: DAY });
+  assert.ok(html.includes('checks__row'));
+  assert.ok(!/<(?:b|i|u)\b|<img src=x/.test(html));
 });
 
-test('renderTally: done, some and none look different; only a full lesson gets a tick; the sum ends the row', () => {
-  const html = renderTally(homeworkTally(own, called, '2026-12-10', DAY), null);
-  const ann = /<tr>\s*<th scope="row">(?:(?!<\/tr>)[\s\S])*Аня(?:(?!<\/tr>)[\s\S])*<\/tr>/.exec(html)[0];
-  assert.deepEqual([...ann.matchAll(/class="tally__cell is-(\w+)"/g)].map(match => match[1]), ['some', 'full', 'none']);
-  assert.equal((ann.match(/class="ico"/g) || []).length, 1);
-  assert.ok(ann.includes('<span aria-hidden="true">1/2</span><span class="sr-only">1 из 2</span>'));
-  assert.ok(ann.includes('<td class="tally__sum"><span aria-hidden="true">2/4</span><span class="sr-only">2 из 4</span></td>'));
-  assert.ok(ann.includes('Аня <span class="tally__nick">ann_nick</span>'));
-  assert.ok(html.includes('<th scope="col"><span class="tally__word">Урок </span>1</th>'));
-  assert.ok(html.includes('<th scope="col">Всего</th>'));
-  assert.ok(!html.includes('is-me') && !html.includes('race__you'));
-});
-
-test('renderTally: the chosen student\'s row is lit and says "ты"; nothing due or nobody running — nothing', () => {
-  const html = renderTally(homeworkTally(own, called, '2026-12-10', DAY), 'ann');
-  assert.equal((html.match(/<tr class="is-me">/g) || []).length, 1);
-  assert.ok(/<tr class="is-me">(?:(?!<\/tr>)[\s\S])*Аня(?:(?!<\/tr>)[\s\S])*<span class="race__you">ты<\/span>/.test(html));
-  assert.equal(renderTally(homeworkTally(own, called, '2026-11-30', DAY), 'ann'), '');
-  assert.equal(renderTally({ lessons: [1], rows: [] }, null), '');
-  assert.equal(renderTally(null, null), '');
-});
-
-test('renderTally: nothing from the data can inject markup', () => {
-  const html = renderTally({
-    lessons: [1],
-    rows: [{ student: { id: '<x>', name: '<b>Аня</b> · <i>nick</i>', avatar: '"><img src=x>' }, cells: [{ done: 1, total: 1 }], done: 1, total: 1 }],
-  }, '<x>');
-  assert.ok(!/<(?:b|i)\b|<img src=x/.test(html));
-});
-
-test('renderProgress: a bubble that opens the drawer; in the drawer the prize, the race, the table, a way to close', () => {
+test('renderProgress: a bubble that opens the drawer; in the drawer the prize, the race, the checkins, a way to close', () => {
   const html = renderProgress();
   assert.ok(/<button class="fab" type="button" id="progress-fab" data-progress-open aria-haspopup="dialog" aria-controls="progress">/.test(html));
   assert.ok(html.includes('Прогресс<span class="fab__more"> потока</span>'));
@@ -1320,9 +1349,10 @@ test('renderProgress: a bubble that opens the drawer; in the drawer the prize, t
   assert.ok(html.includes('id="progress-title" tabindex="-1" autofocus>Прогресс потока</h2>'));
   assert.ok(html.includes('<button class="drawer__close" type="button" data-progress-close aria-label="Закрыть">'));
   assert.ok(html.includes('забирает $100 на&nbsp;подписку'));
-  // The race goes first, the homework table after it
-  assert.ok(html.indexOf('id="race"') < html.indexOf('id="tally"'));
-  assert.ok(html.includes('<section class="tally" id="tally" aria-labelledby="tally-title" hidden></section>'));
+  // The race goes first, the checkin table after it; the old table of the dashboard is not linked
+  assert.ok(html.indexOf('id="race"') < html.indexOf('id="checks"'));
+  assert.ok(html.includes('<section class="checks" id="checks" aria-labelledby="checks-title" hidden></section>'));
+  assert.ok(!html.includes('href="./"'));
 });
 
 test('hub.html: "Прогресс" in the menu opens the drawer, it is no anchor to a section', () => {
