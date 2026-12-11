@@ -1199,6 +1199,8 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   line-height: 1.2;
   margin-bottom: var(--space-xs);
 }
+/* "Баллов:" — a quiet label before the numbers */
+.me-card__unit { font-family: var(--font-body); font-weight: 500; font-size: 0.6em; color: var(--color-text-dim); vertical-align: 0.15em; }
 /* the line on the chase wears the ring of the student's state, as the legend does */
 .me-card__state {
   --ring: rgba(255, 255, 255, 0.3);

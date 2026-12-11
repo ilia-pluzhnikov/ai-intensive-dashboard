@@ -1087,16 +1087,14 @@ test('missingTasks: everything marked — nothing left; odd input — nothing, n
   assert.deepEqual(missingTasks(own, 'ann', [{ n: 3, date: 'скоро' }, { n: 1 }, null], '2026-12-31'), []);
 });
 
-test('pointsOutOf: the word agrees with the maximum — из 61 очка, из 50 очков', () => {
-  assert.equal(pointsOutOf(19, 61), '19 из 61 очка');
-  assert.equal(pointsOutOf(10, 50), '10 из 50 очков');
-  assert.equal(pointsOutOf(0, 1), '0 из 1 очка');
-  assert.equal(pointsOutOf(3, 4), '3 из 4 очков');
-  assert.equal(pointsOutOf(5, 11), '5 из 11 очков');
-  assert.equal(pointsOutOf(5, 21), '5 из 21 очка');
-  assert.equal(pointsOutOf(5, 111), '5 из 111 очков');
-  assert.equal(pointsOutOf(5, 121), '5 из 121 очка');
-  assert.equal(pointsOutOf('<b>', 62), '0 из 62 очков');
+test('pointsOutOf: "Баллов:" is a label before the numbers, the same for any maximum', () => {
+  const label = '<span class="me-card__unit">Баллов:</span> ';
+  assert.equal(pointsOutOf(19, 61), `${label}19 из&nbsp;61`);
+  assert.equal(pointsOutOf(10, 50), `${label}10 из&nbsp;50`);
+  assert.equal(pointsOutOf(0, 1), `${label}0 из&nbsp;1`);
+  // Never a word that agrees with the number, and never a word "очки"
+  for (const max of [1, 4, 11, 21, 50, 61, 111, 121]) assert.ok(!/очк|балла\b/.test(pointsOutOf(5, max)), String(max));
+  assert.equal(pointsOutOf('<b>', '<i>62</i>'), `${label}0 из&nbsp;0`);
 });
 
 test('meMemory: each hub keeps its own choice under hub-me:<key>, and forgets it', () => {
@@ -1202,7 +1200,7 @@ const card = (over = {}) => renderMeCard({
 
 test('renderMeCard: the points, worded by the number, and who the card is for — the nick as on the track', () => {
   const html = card();
-  assert.ok(html.includes('19 из 61 очка'));
+  assert.ok(html.includes('<p class="me-card__points"><span class="me-card__unit">Баллов:</span> 19 из&nbsp;61</p>'));
   assert.ok(html.includes('<p class="eyebrow">Аня <span class="me-card__nick">ann_nick</span></p>'));
   assert.ok(card({ student: own.students[1] }).includes('<p class="eyebrow">Боб</p>'));
 });
@@ -1287,7 +1285,7 @@ test('renderChecks: a column per runner — the leader first, the dropped left o
   assert.deepEqual(heads, ['Боб', 'Аня · ann_nick']);
   assert.ok(html.includes('<span class="checks__name">Аня</span>\n                <span class="checks__nick">ann_nick</span>'));
   const max = Race.maxPoints(own);
-  assert.ok(html.includes(`${Race.studentPoints(own, 'ann')}/${max}<span class="sr-only"> очков</span>`));
+  assert.ok(html.includes(`<span class="sr-only">Баллов: </span>${Race.studentPoints(own, 'ann')}/${max}</span>`));
   assert.ok(!html.includes('Гена'));
 });
 

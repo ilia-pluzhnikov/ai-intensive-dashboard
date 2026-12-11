@@ -246,7 +246,7 @@ function showNotification(message) {
 function renderTaskRow(task, indent = false) {
   let html = `<tr class="${indent ? 'homework-task' : 'call-task'}">`;
   const optBadge = task.optional
-    ? ' <span class="opt-badge" title="Опционально — не входит в максимум баллов, но даёт бонусные очки">опционально</span>'
+    ? ' <span class="opt-badge" title="Опционально — не входит в максимум баллов, но даёт бонусные баллы">опционально</span>'
     : '';
   html += `<td class="task-name ${indent ? 'indented' : ''}">${escapeHtml(task.title)}${optBadge} <span style="color: var(--text-dim)">(+${Number(task.points) || 0})</span></td>`;
 

@@ -41,7 +41,7 @@
   const RACE_URL = './live/data.json';
   const AVATAR_PATH = './assets/avatars/';
   // What waits at the finish, under the track
-  const PRIZE = 'Ученик с&nbsp;самым большим количеством очков забирает $100 на&nbsp;подписку';
+  const PRIZE = 'Ученик с&nbsp;самым большим количеством баллов забирает $100 на&nbsp;подписку';
   const AVATAR_RE = /^[\w .()-]+\.(?:webp|png|jpe?g)$/i;
   // From this position (%) the name hangs left of the avatar, so it never runs past the finish
   const NAME_FLIP_AT = 55;
@@ -1122,7 +1122,7 @@
                 <span class="checks__face" aria-hidden="true">${avatarFace(row.student)}</span>
                 <span class="checks__name">${esc(first.trim())}</span>
                 <span class="checks__nick">${second}</span>
-                <span class="checks__pts">${Number(points) || 0}/${Number(max) || 0}<span class="sr-only"> очков</span></span>
+                <span class="checks__pts"><span class="sr-only">Баллов: </span>${Number(points) || 0}/${Number(max) || 0}</span>
               </th>`;
   }
 
@@ -1195,11 +1195,12 @@
         </div>`;
   }
 
-  /** "19 из 61 очка": after "из" the word agrees with the maximum — из 61 очка, из 50 очков */
+  /**
+   * "Баллов: 19 из 61". The word is a label before the numbers: it never has to agree
+   * with them (из 61 балла, из 50 баллов), so it stays the same for every cohort
+   */
   function pointsOutOf(points, max) {
-    const total = Number(max) || 0;
-    const word = total % 10 === 1 && total % 100 !== 11 ? 'очка' : 'очков';
-    return `${Number(points) || 0} из ${total} ${word}`;
+    return `<span class="me-card__unit">Баллов:</span> ${Number(points) || 0} из&nbsp;${Number(max) || 0}`;
   }
 
   /** The student an id names, while they are in the race: a dropped one cannot be chosen */
