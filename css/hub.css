@@ -1144,14 +1144,13 @@ a.chapters__row:hover .chapters__title { color: var(--color-peach); }
   font-size: 0.8125rem;
   color: var(--color-text-dim);
 }
-/* under the track: what waits at the finish */
+/* under the block's title: what waits at the finish */
 .race__prize {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  margin: var(--space-sm) 0 0;
-  padding: var(--space-sm) var(--space-xs) 0;
-  border-top: 1px solid var(--color-border);
+  margin: 0;
+  font-size: 1.1rem;
   font-weight: 600;
   line-height: 1.4;
   color: var(--color-text);

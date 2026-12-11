@@ -837,6 +837,7 @@
         <div class="container">
           <div class="section__head">
             <h2 class="section-title">Прогресс потока</h2>
+            <p class="race__prize"><img src="assets/hub/gift.webp" alt="" aria-hidden="true">${PRIZE}</p>
           </div>
           <div class="race" id="race" aria-busy="true"><p class="race__note">Собираю трек…</p></div>
           <p class="race__more"><a class="text-btn" href="./" ${EXTERNAL}>Таблица чекинов по&nbsp;заданиям ${icon('out')}</a></p>
@@ -921,8 +922,7 @@
           </div>
         </div>
       </div>${over ? `
-      <p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;${formatDate(data.endDate)}</p>` : ''}
-      <p class="race__prize"><img src="assets/hub/gift.webp" alt="" aria-hidden="true">${PRIZE}</p>`;
+      <p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;${formatDate(data.endDate)}</p>` : ''}`;
   }
 
   /** The race belongs to another cohort: both the hub and the data name theirs, and the names differ */

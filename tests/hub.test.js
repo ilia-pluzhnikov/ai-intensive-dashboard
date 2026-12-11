@@ -908,10 +908,10 @@ test('renderRace: after the last day the track is over and says what it shows', 
   assert.ok(track > 0 && note > track);
 });
 
-test('renderRace: no legend under the track, the prize line closes the block', () => {
+test('renderRace: no legend under the track; the prize is told under the block title, not on the track', () => {
   const html = renderRace(race, new Date('2026-12-20T12:00:00'));
   assert.ok(!html.includes('race__legend'));
-  assert.ok(html.trim().endsWith('</p>') && html.lastIndexOf('race__prize') > html.lastIndexOf('race__field'));
+  assert.ok(!html.includes('race__prize'));
 });
 
 test('otherCohort: only two names that differ make the race someone else\'s', () => {
