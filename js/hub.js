@@ -40,6 +40,8 @@
   // The race: live data only. The repo copy has no checkins and would draw everyone at zero
   const RACE_URL = './live/data.json';
   const AVATAR_PATH = './assets/avatars/';
+  // What waits at the finish, under the track
+  const PRIZE = 'Ученик с&nbsp;самым большим количеством очков забирает $100 на&nbsp;подписку';
   const AVATAR_RE = /^[\w .()-]+\.(?:webp|png|jpe?g)$/i;
   // From this position (%) the name hangs left of the avatar, so it never runs past the finish
   const NAME_FLIP_AT = 55;
@@ -834,9 +836,7 @@
       <section class="section" id="progress">
         <div class="container">
           <div class="section__head">
-            <p class="eyebrow">Прогресс</p>
-            <h2 class="section-title">Гонка от&nbsp;дракона</h2>
-            <p class="section-lead">Дракон бежит по&nbsp;календарю потока, ты&nbsp;— по&nbsp;сделанным заданиям. Отстал&nbsp;— он&nbsp;догоняет</p>
+            <h2 class="section-title">Прогресс потока</h2>
           </div>
           <div class="race" id="race" aria-busy="true"><p class="race__note">Собираю трек…</p></div>
           <p class="race__more"><a class="text-btn" href="./" ${EXTERNAL}>Таблица чекинов по&nbsp;заданиям ${icon('out')}</a></p>
@@ -915,6 +915,7 @@
           <div class="race__heat"></div>
           <div class="race__front${dragon >= FRONT_NEAR_AT ? ' is-near' : ''}"><span class="race__tag" aria-hidden="true">дракон</span></div>
           <div class="race__finish"><span class="race__tag" aria-hidden="true">${icon('flag')}<span class="race__tag-text">финиш</span></span></div>
+          <img class="race__gift" src="assets/hub/gift.webp" alt="" aria-hidden="true">
           <ol class="race__lanes">${rows.map((row, index) => renderRunner(row, index, max)).join('')}</ol>
           <div class="race__dragon">${renderDragon(dragon)}
           </div>
@@ -925,7 +926,8 @@
         <li class="state-stressed">${STATE_NOTES.stressed}</li>
         <li class="state-bitten">${STATE_NOTES.bitten}</li>
       </ul>${over ? `
-      <p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;${formatDate(data.endDate)}</p>` : ''}`;
+      <p class="race__over">Поток завершён — на&nbsp;треке итог на&nbsp;${formatDate(data.endDate)}</p>` : ''}
+      <p class="race__prize"><img src="assets/hub/gift.webp" alt="" aria-hidden="true">${PRIZE}</p>`;
   }
 
   /** The race belongs to another cohort: both the hub and the data name theirs, and the names differ */
@@ -964,17 +966,53 @@
   /** The chosen student's mark on a task: a sign for the eye, words for a screen reader */
   function renderMark(done) {
     return done
-      ? `<span class="task__mark is-done">${icon('done')}<span class="sr-only">Отмечено: </span></span>`
-      : `<span class="task__mark is-todo">${icon('todo')}<span class="sr-only">Ещё не отмечено: </span></span>`;
+      ? `<span class="task__mark is-done">${icon('done')}<span class="sr-only">Засчитано: </span></span>`
+      : `<span class="task__mark is-todo">${icon('todo')}<span class="sr-only">Ещё не засчитано: </span></span>`;
+  }
+
+  /** A student to choose from, as on the track: the avatar, the name, the nick quieter */
+  function renderWho(student) {
+    const [first, nick] = String(student.name || '').split(' · ');
+    const face = AVATAR_RE.test(student.avatar || '')
+      ? `<img src="${AVATAR_PATH}${encodeURIComponent(student.avatar)}" alt="" loading="lazy">`
+      : esc(first.trim().charAt(0).toUpperCase());
+    return `
+            <li><button class="who__pick" type="button" data-me="${esc(student.id)}">
+              <span class="who__face" aria-hidden="true">${face}</span>
+              <span class="who__name">${esc(first.trim())}${nick ? ` <span class="who__nick">${esc(nick.trim())}</span>` : ''}</span>
+            </button></li>`;
+  }
+
+  /**
+   * Who the student is, asked under the tasks. Nobody chosen: the question; asked:
+   * everyone still running to choose from; chosen: a quiet way back
+   */
+  function renderChooser(chosen, { people = [], picking = false } = {}) {
+    if (chosen) {
+      return '<p class="tasks__me"><button class="text-btn" type="button" data-me-reset>Это не&nbsp;я</button></p>';
+    }
+    if (!people.length) return '';
+    if (!picking) {
+      return '<p class="tasks__me"><button class="text-btn tasks__ask" type="button" data-me-ask>Что из&nbsp;этого у&nbsp;меня засчитано?</button></p>';
+    }
+    return `
+        <div class="who" role="group" aria-labelledby="who-title">
+          <p class="who__title" id="who-title">Кто ты? Выбери себя — это устройство запомнит</p>
+          <ul class="who__list">${people.map(renderWho).join('')}
+          </ul>
+          <button class="text-btn" type="button" data-me-cancel>Отмена</button>
+        </div>`;
   }
 
   /**
    * The lesson's tasks under its homework: what the teacher checks off. Each row
    * carries the task's id and keeps a spot on the left for a mark of the student's own.
    * `checked` — the ids the chosen student has marks for: then every row says
-   * marked or not yet, and the head tallies the required tasks. Without it, no marks
+   * counted or not yet, and the head tallies the required tasks. Without it, no marks.
+   * `chooser` — who may be chosen and whether the choice is open (renderChooser);
+   * without it the block asks nothing
    */
-  function renderTasks(tasks, checked) {
+  function renderTasks(tasks, checked, chooser) {
     if (!tasks.length) return '';
     const marks = checked ? new Set(Array.from(checked, String)) : null;
     const rows = tasks.map(task => `
@@ -985,17 +1023,17 @@
           </li>`).join('');
     // Bonus tasks stay out of the tally, as they stay out of the race's maximum
     const required = tasks.filter(task => !task.optional);
-    const title = '<h4 class="block__title">В зачёт гонки</h4>';
+    const title = '<h4 class="block__title" tabindex="-1">В зачёт гонки</h4>';
     const head = marks && required.length ? `<div class="block__head">
           ${title}
-          <span class="pill">Отмечено ${required.filter(task => marks.has(String(task.id))).length} из ${required.length}</span>
+          <span class="pill">Засчитано ${required.filter(task => marks.has(String(task.id))).length} из ${required.length}</span>
         </div>` : title;
     return `
       <section class="block tasks">
         ${head}
         <ul class="tasks__list">${rows}
-        </ul>
-        <p class="tasks__note">Отмечает Илья после проверки сдачи</p>
+        </ul>${chooser ? renderChooser(Boolean(marks), chooser) : ''}
+        <p class="tasks__note">Засчитывает Илья после проверки сдачи</p>
       </section>`;
   }
 
@@ -1032,10 +1070,11 @@
     return student && !student.dropped ? student : null;
   }
 
-  /** While a student picks themselves, an avatar is a button; a screen reader hears the name */
-  function renderPick(student) {
-    const name = String(student.name || '').split(' · ').map(part => part.trim()).filter(Boolean).join(', ');
-    return `<button class="race__pick" type="button" data-pick="${esc(student.id)}" aria-label="${esc(name)}"></button>`;
+  /** Everyone still running, to choose oneself from: by name, as people look for their own */
+  function choosable(data) {
+    return ((data && data.students) || [])
+      .filter(student => findMe(data, student && student.id))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
   }
 
   const ME_NOTES = {
@@ -1046,8 +1085,8 @@
   };
   // Nothing left without a mark: the line promises no tasks below
   const ME_NOTES_CLEAR = {
-    stressed: 'Дракон близко, но всё сданное уже отмечено — отрыв вернут следующие задания',
-    bitten: 'Дракон догнал, но всё сданное уже отмечено — обогнать его помогут следующие задания',
+    stressed: 'Дракон близко, но всё сданное уже засчитано — отрыв вернут следующие задания',
+    bitten: 'Дракон догнал, но всё сданное уже засчитано — обогнать его помогут следующие задания',
   };
 
   /**
@@ -1080,10 +1119,11 @@
           <p class="eyebrow">${esc(first)}${nick ? ` <span class="me-card__nick">${esc(nick)}</span>` : ''}</p>
           <p class="me-card__points">${pointsOutOf(points, max)}</p>
           ${note ? `<p class="me-card__state state-${state}">${note}</p>` : ''}
+          <button class="text-btn me-card__reset" type="button" data-me-reset>Это не&nbsp;я</button>
         </div>
         <div class="me-card__todo">
-          <h3 class="me-card__title">Ещё не отмечено</h3>
-          ${groups || '<p class="me-card__done">Все задания прошедших уроков отмечены</p>'}
+          <h3 class="me-card__title">Тебе осталось сдать</h3>
+          ${groups || '<p class="me-card__done">Всё сданное засчитано</p>'}
         </div>
         <p class="me-card__note">Галочки ставит Илья после проверки сдачи — если сдал недавно, они появятся позже</p>`;
   }
@@ -1261,6 +1301,10 @@
       const list = data.checkins && data.checkins[me];
       return Array.isArray(list) ? list : [];
     };
+    // The list of names to choose oneself from is open under the tasks
+    let picking = false;
+    // Lights the chosen lane and fills the card under the race, once the track is drawn
+    let paintMe = () => {};
 
     main.innerHTML = renderHero(hub, next, when)
       + renderLessons(hub, lessons, selected, base, now, call)
@@ -1288,6 +1332,13 @@
         `${location.pathname}${location.search}${n ? `#lesson-${Number(n)}` : ''}`);
     };
 
+    // The lesson's tasks with the chosen student's marks and the question of who they are
+    const tasksHtml = (data, n) => renderTasks(lessonTasks(data, n), marksOf(data), { people: choosable(data), picking });
+    const refreshTasks = data => {
+      const block = panel.querySelector('.tasks');
+      if (block) block.outerHTML = tasksHtml(data, current);
+    };
+
     // The race's tasks of the lesson join its panel, under the homework, once the race
     // data is here: the panel never waits for them. A newer panel makes an older answer stale
     let tasksTurn = 0;
@@ -1300,7 +1351,7 @@
         const below = section.nextElementSibling;
         const before = below.getBoundingClientRect().top;
         const passed = panel.getBoundingClientRect().bottom < 0;
-        panel.insertAdjacentHTML('beforeend', renderTasks(lessonTasks(data, n), marksOf(data)));
+        panel.insertAdjacentHTML('beforeend', tasksHtml(data, n));
         const shift = below.getBoundingClientRect().top - before;
         if (passed && Math.abs(shift) >= 1) window.scrollBy(0, shift);
       });
@@ -1315,6 +1366,7 @@
         tab.tabIndex = on ? 0 : -1;
       });
       panel.innerHTML = renderLesson(lesson, hub, base);
+      picking = false;
       showTasks(lesson.n);
       panel.setAttribute('aria-labelledby', `tab-${Number(lesson.n)}`);
       hint.textContent = '';
@@ -1343,6 +1395,41 @@
       }
       const copy = event.target.closest('[data-copy-hw]');
       if (copy) copyHomework(copy, byNumber(copy.dataset.copyHw));
+      const own = event.target.closest('[data-me-ask], [data-me], [data-me-cancel], [data-me-reset]');
+      if (own) whoAmI(own, event.detail === 0);
+    });
+
+    /**
+     * Who is looking: asked under the lesson's tasks. The question opens the list of
+     * names, a name answers it: the tasks get marks, the lane gets "ты", the card under
+     * the race says what is left. Kept per hub on this device; without storage the choice
+     * lives until the page reloads. Nothing leaves the browser: the race data is public anyway
+     */
+    const whoAmI = (button, keyboard) => loadRace().then(data => {
+      if (!data) return;
+      const fromCard = Boolean(button.closest('.me-card'));
+      if (button.hasAttribute('data-me-ask')) picking = true;
+      else if (button.hasAttribute('data-me-cancel')) picking = false;
+      else {
+        me = button.hasAttribute('data-me') ? button.dataset.me : null;
+        meStore.set(me);
+        picking = false;
+        paintMe();
+      }
+      refreshTasks(data);
+      // The focus goes where the answer is; a click leaves the page where it is
+      const block = panel.querySelector('.tasks');
+      if (!block) return;
+      const target = picking ? block.querySelector('.who__pick')
+        : findMe(data, me) ? block.querySelector('.block__title')
+          : block.querySelector('[data-me-ask]');
+      if (target) target.focus({ preventScroll: !keyboard || fromCard });
+    });
+
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !picking) return;
+      const cancel = panel.querySelector('[data-me-cancel]');
+      if (cancel) whoAmI(cancel, true);
     });
 
     // Arrow keys walk the tabs, as in any tab list: an open one is selected,
@@ -1382,26 +1469,18 @@
     };
 
     /**
-     * The choice of oneself, once the track is drawn. The button under the legend
-     * turns the avatars into buttons; the chosen lane gets a band and "ты", the card
-     * under the race lists what has no mark yet, the lesson's tasks get marks.
-     * Nothing leaves the browser: the race data is public anyway
+     * The chosen student on the track, once it is drawn: their lane gets a band and
+     * "ты", the card under the race says how they do and what is left to hand in.
+     * Who they are is asked under the lesson's tasks (whoAmI)
      */
     const mountMe = data => {
       const race = main.querySelector('#race');
-      // Nobody running on the track: nobody to choose
-      if (!race.querySelector('.race__track') || !(data.students || []).some(s => findMe(data, s && s.id))) return;
+      if (!race.querySelector('.race__track')) return;
       const day = raceNow(params);
-      // The prompt stands by the button: on a phone the top of the track is off the screen
-      race.insertAdjacentHTML('beforeend', '<p class="race__me"><button class="text-btn" type="button"></button>'
-        + '<span class="race__hint" role="status"></span></p>');
       race.insertAdjacentHTML('afterend', '<section class="me-card" aria-label="Твой прогресс" hidden></section>');
-      const status = race.querySelector('.race__hint');
-      const toggle = race.querySelector('.race__me button');
       const card = race.nextElementSibling;
-      let picking = false;
 
-      const paint = () => {
+      paintMe = () => {
         const student = findMe(data, me);
         race.querySelectorAll('.race__lane').forEach(lane => {
           const mine = Boolean(student) && lane.dataset.student === String(student.id);
@@ -1411,8 +1490,6 @@
           if (mine && !tag && name) name.insertAdjacentHTML('afterend', '<span class="race__you">ты</span>');
           if (!mine && tag) tag.remove();
         });
-        // While picking the button says how to step back
-        toggle.textContent = student ? 'Это не я' : picking ? 'Отмена' : 'Отметить себя на треке';
         card.hidden = !student;
         card.innerHTML = student ? renderMeCard({
           student,
@@ -1422,60 +1499,7 @@
           over: Race.isOver(data, day),
           missing: missingTasks(data, student.id, lessons, now.date),
         }) : '';
-        const block = panel.querySelector('.tasks');
-        if (block) block.outerHTML = renderTasks(lessonTasks(data, current), marksOf(data));
       };
-
-      const stopPicking = () => {
-        picking = false;
-        race.classList.remove('is-picking');
-        race.querySelectorAll('.race__pick').forEach(button => button.remove());
-        status.textContent = '';
-      };
-
-      // From the keyboard the first avatar takes the focus; a click leaves the page where it is
-      const startPicking = keyboard => {
-        picking = true;
-        race.classList.add('is-picking');
-        race.querySelectorAll('.race__lane').forEach(lane => {
-          const student = findMe(data, lane.dataset.student);
-          const face = lane.querySelector('.race__face');
-          if (student && face) face.insertAdjacentHTML('beforeend', renderPick(student));
-        });
-        status.textContent = 'Нажми на свой аватар на треке выше';
-        const first = race.querySelector('.race__pick');
-        if (keyboard && first) first.focus();
-      };
-
-      const setMe = id => {
-        me = id;
-        meStore.set(id);
-      };
-
-      // A keyboard press of a button is a click with no count (detail 0)
-      race.addEventListener('click', event => {
-        const pick = event.target.closest('.race__pick');
-        if (pick) {
-          setMe(pick.dataset.pick);
-          stopPicking();
-          paint();
-          toggle.focus({ preventScroll: event.detail > 0 });
-          return;
-        }
-        if (!event.target.closest('.race__me button')) return;
-        if (findMe(data, me)) setMe(null);
-        else if (picking) stopPicking();
-        else startPicking(event.detail === 0);
-        paint();
-      });
-
-      document.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || !picking) return;
-        const inside = race.contains(document.activeElement);
-        stopPicking();
-        paint();
-        if (inside) toggle.focus();
-      });
 
       card.addEventListener('click', event => {
         const link = event.target.closest('[data-goto]');
@@ -1484,7 +1508,7 @@
         openLesson(link.dataset.goto);
       });
 
-      paint();
+      paintMe();
     };
 
     if (selected) memory.remember(selected);
@@ -1658,7 +1682,7 @@
 
   const api = {
     lessonTasks, renderTasks,
-    missingTasks, pointsOutOf, meMemory, findMe, renderPick, renderMeCard,
+    missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
     materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
