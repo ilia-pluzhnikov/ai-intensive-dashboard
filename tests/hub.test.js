@@ -663,6 +663,8 @@ test('renderLesson: a text file downloads, a clip plays in place, a bad material
   }, {}, BASE);
   assert.ok(html.includes('download="lesson-1-transcript.md"'));
   assert.ok(html.includes(`<video controls preload="metadata" src="${BASE}files/lesson-1-recap.mp4">`));
+  // the clip's title stands above its player, not under it
+  assert.ok(html.indexOf('class="clip__title">Выжимка') < html.indexOf('<video'));
   assert.ok(!html.includes('Плохая'));
   assert.ok(html.includes('домашки нет'));
 });

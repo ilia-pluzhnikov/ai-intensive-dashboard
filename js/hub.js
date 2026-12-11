@@ -634,8 +634,9 @@
     if (material.type === 'clip') {
       return `
         <figure class="clip">
+          <figcaption class="clip__title">${esc(material.title)}</figcaption>
           <video controls preload="metadata" src="${esc(href)}"></video>
-          <figcaption><strong>${esc(material.title)}</strong>${material.note ? esc(material.note) : ''}</figcaption>
+          ${material.note ? `<p class="clip__note">${esc(material.note)}</p>` : ''}
         </figure>`;
     }
 
@@ -747,7 +748,6 @@
             <div class="chat__messages">${bubbles}</div>
           </div>
           <div class="chat__reply">
-            <p class="chat__label">Твой ход</p>
             ${submit}
             <button class="btn btn--secondary" type="button" data-copy-hw="${n}">Скопировать для агента</button>
             <p class="chat__hint">Задание копируется текстом: отдай его агенту вместе с&nbsp;расшифровкой созвона</p>
