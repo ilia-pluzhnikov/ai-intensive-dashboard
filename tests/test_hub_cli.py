@@ -477,6 +477,13 @@ class CheckTest(CliTest):
         (self.dir / "files" / "author.gif").write_bytes(b"x")
         self.assert_error(lambda d: d["author"].update(avatar="author.gif"), "author.avatar", ".gif")
 
+    def test_a_page_of_its_own_is_a_link_with_a_file(self):
+        (self.dir / "files" / "map.html").write_bytes(b"<!DOCTYPE html>")
+        page = {"type": "link", "title": "Карта", "file": "map.html"}
+        self.assertEqual(self.check(lambda d: d["lessons"][0]["materials"].append(page))[0], [])
+        # Без типа text/html браузер покажет код страницы или скачает её
+        self.assertEqual(hub.CONTENT_TYPES[".html"], "text/html; charset=utf-8")
+
     def test_chapters_format(self):
         # Как timecodeSeconds в js/hub.js: часы из одной-двух цифр, две части — минуты и секунды
         good = [{"t": t, "title": "Глава"} for t in ("00:46:52", "1:05:10", "05:30", "5:30", "46:52")]

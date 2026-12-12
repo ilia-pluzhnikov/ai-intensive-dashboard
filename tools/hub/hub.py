@@ -117,6 +117,7 @@ CONTENT_TYPES = {
     ".jpg": "image/jpeg",
     ".webp": "image/webp",
     ".zip": "application/zip",
+    ".html": "text/html; charset=utf-8",
 }
 
 SKELETON = {
