@@ -99,11 +99,11 @@
           "after": "call-4",
           "title": "ДОМАШКА ПОСЛЕ СОЗВОНА #4",
           "tasks": [
-            { "id": "hook-created", "title": "Хук или статус лайн настроен", "points": 2 },
+            { "id": "hook-created", "title": "Хук или статус лайн настроен", "points": 2, "optional": true },
             { "id": "skill-written", "title": "★ Skill: написан под свою задачу", "points": 2 },
             { "id": "subagent-context", "title": "Субагент vs прямой: сравнение /context", "points": 1 },
             { "id": "builtin-commands", "title": "Команды /btw, /rename, /resume", "points": 1 },
-            { "id": "custom-subagent", "title": "Свой субагент создан", "points": 2 }
+            { "id": "custom-subagent", "title": "Свой субагент создан", "points": 2, "optional": true }
           ]
         }
       ]
