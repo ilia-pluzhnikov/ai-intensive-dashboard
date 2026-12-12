@@ -277,6 +277,41 @@ class PushGuardTest(CliTest):
             self.assertEqual(self.bucket.hub_json()["lessons"][1]["homework"], {"text": text})
             self.assertEqual(self.synced(), self.bucket_digest())
 
+    def test_push_says_what_changes_and_keeps_the_hub_it_replaces(self):
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        before = self.bucket.objects[f"{PREFIX}/hub.json"]
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        local = self.local_hub()
+        local["lessons"][0]["homework"]["text"] = "Другой шаг"
+        hub.save(self.dir, local)
+        kept = lambda: sorted((self.dir / "history").glob("*.json"))
+
+        code, printed = self.cli("push", "--dry-run")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("у урока 1 различаются: домашка", printed)
+        self.assertEqual(kept(), [])
+
+        code, printed = self.cli("push")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("у урока 1 различаются: домашка", printed)
+        self.assertEqual([copy.read_bytes() for copy in kept()], [before])
+        self.assertIn(f"history/{kept()[0].name}", printed)
+        # Копия остаётся на диске: в бакет не уходит и проверку не тревожит
+        self.assertFalse(any("history" in key for key in self.bucket.objects))
+        self.assertEqual(hub.check(self.local_hub(), self.dir)[:2], ([], []))
+
+        # Вернуть прежнее — положить копию на место и залить
+        (self.dir / "hub.json").write_bytes(kept()[0].read_bytes())
+        code, printed = self.cli("push")
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.bucket.hub_json()["lessons"], sample_hub()["lessons"])
+
+    def test_nothing_to_push_keeps_no_copy(self):
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        self.assertEqual(self.cli("push")[0], 0)
+        self.assertFalse((self.dir / "history").exists())
+
     def test_same_content_without_synced_is_fine(self):
         self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
         self.write_local(sample_hub())
@@ -425,6 +460,33 @@ class PullTest(CliTest):
         self.assertEqual(code, 0, printed)
         self.assertEqual(self.bucket.hub_json()["lessons"][0]["title"], "Моя правка")
         self.assertEqual(self.bucket.objects[f"{PREFIX}/files/cover.webp"], b"my own new cover")
+
+
+class TwoMachinesTest(CliTest):
+    """The hub is edited from two copies: a copy with no edits of its own takes the fresh hub without --force."""
+
+    def setUp(self):
+        super().setUp()
+        self.bucket.put_hub(sample_hub(), SAMPLE_FILES)
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        self.newer = sample_hub()
+        self.newer["lessons"][1]["homework"] = {"text": "Правка с другой машины"}
+        self.bucket.put_hub(self.newer, SAMPLE_FILES)
+
+    def test_untouched_copy_is_refreshed(self):
+        for command in (["pull"], ["pull", "--files"]):
+            code, printed = self.cli(*command)
+            self.assertEqual(code, 0, printed)
+            self.assertEqual(self.local_hub(), self.newer)
+
+    def test_own_edits_are_kept(self):
+        mine = sample_hub()
+        mine["lessons"][0]["homework"]["text"] = "Моя незалитая правка"
+        hub.save(self.dir, mine)
+        code, _ = self.cli("pull")
+        self.assertIn("незалитые правки", str(code))
+        self.assertEqual(self.cli("pull", "--files")[0], 0)
+        self.assertEqual(self.local_hub(), mine)
 
 
 class CheckTest(CliTest):
@@ -756,6 +818,21 @@ class FailureTest(CliTest):
             with mock.patch.object(hub, "fetch", fail):
                 code, _ = self.cli("pull")
             self.assertIn(said, str(code))
+
+    def test_homework_show_prints_the_text_and_changes_nothing(self):
+        data = sample_hub()
+        data["lessons"][0]["homework"]["due"] = "до пятницы"
+        self.write_local(data, SAMPLE_FILES)
+        errors = io.StringIO()
+        with mock.patch.object(sys, "stderr", errors):
+            code, printed = self.cli("homework", "1", "--show")
+        # В stdout только текст: его сохраняют в файл, правят и отдают обратно
+        self.assertEqual((code, printed.splitlines()), (0, ["Сделай шаг"]))
+        self.assertIn("до пятницы", errors.getvalue())
+        self.assertIn("https://example.com/chat", errors.getvalue())
+        self.assertEqual(self.local_hub(), data)
+        code, _ = self.cli("homework", "2", "--show")
+        self.assertIn("домашки нет", code)
 
     def test_homework_file_missing_or_not_in_utf8(self):
         self.write_local(sample_hub(), SAMPLE_FILES)

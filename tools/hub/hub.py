@@ -7,6 +7,7 @@
     python tools/hub/hub.py init               создать ключ и заготовку hub.json
     python tools/hub/hub.py link [3]           ссылка для учеников; с номером — сразу на урок
     python tools/hub/hub.py check              проверить hub.json и файлы
+    python tools/hub/hub.py homework 3 --show > hw.md   текст домашки как есть
     python tools/hub/hub.py homework 3 hw.md --due "до пятницы" --submit URL
     python tools/hub/hub.py chapters 3 [--clear]   оглавление урока из его расшифровки
     python tools/hub/hub.py push [--dry-run] [--overwrite]   залить в бакет то, что изменилось
@@ -45,7 +46,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import progress
@@ -95,6 +96,9 @@ MONTHS = ("января", "февраля", "марта", "апреля", "ма�
 
 # sha256 боевого hub.json после последнего pull или push этой копии; в бакет не уходит
 SYNCED = ".synced"
+
+# Боевые hub.json, которые заменил push из этой копии; в бакет не уходят
+HISTORY = "history"
 
 # Как назвать часть урока или hub.json, когда push объясняет расхождение с бакетом
 LESSON_PARTS = {
@@ -506,6 +510,15 @@ def mark_synced(directory, data):
     (directory / SYNCED).write_text(digest(data) + "\n", encoding="utf-8", newline="\n")
 
 
+def keep_copy(directory, data):
+    """Сохранить боевой hub.json перед заменой: текст урока, который затёрли, иначе не вернуть."""
+    folder = directory / HISTORY
+    folder.mkdir(exist_ok=True)
+    name = f"{datetime.now(timezone.utc):%Y-%m-%dT%H-%M-%S-%f}.json"
+    (folder / name).write_bytes(data)
+    return name
+
+
 def and_list(names):
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} и {names[-1]}"
 
@@ -631,6 +644,15 @@ def cmd_homework(args):
     directory = hub_dir(args.key)
     hub = load(directory)
     lesson = find_lesson(hub, args.lesson)
+    if args.show:
+        homework = lesson.get("homework") or {}
+        if not homework.get("text"):
+            raise SystemExit(f"у урока {args.lesson} домашки нет")
+        for name, value in (("срок", homework.get("due")), ("сдавать", homework.get("submit"))):
+            if value:
+                print(f"{name}: {value}", file=sys.stderr)
+        print(homework["text"])
+        return
     if args.clear:
         lesson.pop("homework", None)
     else:
@@ -734,7 +756,10 @@ def cmd_push(args):
             mark_synced(directory, remote)
     else:
         print("  ↑ hub.json")
+        if there is not None and not same:
+            print("\n".join(f"    - {line}" for line in hub_diff(there, hub)))
         if not args.dry_run:
+            copy = keep_copy(directory, remote) if remote is not None and not same else None
             hub["updated"] = date.today().isoformat()
             save(directory, hub)
             upload(directory / "hub.json", f"{prefix}/hub.json", "no-cache")
@@ -742,6 +767,8 @@ def cmd_push(args):
             mark_synced(directory, (directory / "hub.json").read_bytes())
             if fetch(f"{SITE}/{prefix}/hub.json") != (directory / "hub.json").read_bytes():
                 raise SystemExit("залил, но сайт отдаёт другой hub.json — проверь бакет")
+            if copy:
+                print(f"вернуть прежнее: cp live/hub/*/{HISTORY}/{copy} live/hub/*/hub.json, затем push")
     if args.dry_run:
         print("это была проверка (--dry-run): в бакет ничего не ушло")
     print(link(directory))
@@ -754,8 +781,10 @@ def cmd_pull(args):
     if remote is None:
         raise SystemExit("в бакете нет хаба с таким ключом")
     target = directory / "hub.json"
-    # Локальные правки не трогаем; с --files докачиваем только недостающие файлы — например, после pull --force
-    keep = target.exists() and target.read_bytes() != remote and not args.force
+    # Локальные правки не трогаем; с --files докачиваем только недостающие файлы — например, после pull --force.
+    # Файл, который не меняли после последнего pull или push, — не правки: он просто отстал от другой машины
+    edited = target.exists() and digest(target.read_bytes()) != read_synced(directory)
+    keep = edited and target.read_bytes() != remote and not args.force
     if keep and not args.files:
         raise SystemExit(
             "локальный hub.json отличается от боевого — возможно, в нём незалитые правки\n"
@@ -806,6 +835,7 @@ def main(argv=None):
     homework.add_argument("--due", help="срок сдачи, например «до пятницы»")
     homework.add_argument("--submit", help="ссылка, куда сдавать")
     homework.add_argument("--clear", action="store_true", help="убрать домашку урока")
+    homework.add_argument("--show", action="store_true", help="напечатать текст домашки, ничего не меняя")
     homework.set_defaults(run=cmd_homework)
 
     chapters = commands.add_parser("chapters", help="оглавление урока из раздела «## Оглавление» его расшифровки")
