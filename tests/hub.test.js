@@ -12,7 +12,7 @@ const {
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
   parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
   timecodeSeconds, momentUrl, chapterCount,
-  settleKeys, forgetKey, linkFromAddress, localDays, moscowClock,
+  settleKeys, searchWithKey, forgetKey, linkFromAddress, localDays, moscowClock,
 } = require('../js/hub.js');
 const Race = require('../js/race.js');
 
@@ -132,19 +132,27 @@ test('findHub: no answer in time is a failure, so the page offers to try again',
   assert.equal(body.status, 'failed');
 });
 
-test('settleKeys: only a refusal forgets a key; the link leaves the address once it opened or was refused', () => {
+test('settleKeys: the key that opened is remembered, only a refusal forgets one', () => {
   const ok = { status: 'ok', key: KEY, hub: HUB, denied: [] };
-  assert.deepEqual(settleKeys(ok, KEY), { forget: [], remember: KEY, hide: true });
-  assert.deepEqual(settleKeys(ok, null), { forget: [], remember: KEY, hide: true });
+  assert.deepEqual(settleKeys(ok), { forget: [], remember: KEY });
   // the link is dead, the remembered key still opens its hub
-  assert.deepEqual(settleKeys({ status: 'ok', key: OTHER, hub: HUB, denied: [KEY] }, KEY),
-    { forget: [KEY], remember: OTHER, hide: true });
-  // a failed load forgets nothing, remembers nothing and leaves the link for a reload
-  assert.deepEqual(settleKeys({ status: 'failed', denied: [], error: new Error('x') }, KEY),
-    { forget: [], remember: null, hide: false });
-  assert.deepEqual(settleKeys({ status: 'denied', denied: [KEY, OTHER] }, KEY),
-    { forget: [KEY, OTHER], remember: null, hide: false });
-  assert.deepEqual(settleKeys({ status: 'none', denied: [] }, null), { forget: [], remember: null, hide: false });
+  assert.deepEqual(settleKeys({ status: 'ok', key: OTHER, hub: HUB, denied: [KEY] }),
+    { forget: [KEY], remember: OTHER });
+  // a failed load forgets nothing and remembers nothing
+  assert.deepEqual(settleKeys({ status: 'failed', denied: [], error: new Error('x') }),
+    { forget: [], remember: null });
+  assert.deepEqual(settleKeys({ status: 'denied', denied: [KEY, OTHER] }),
+    { forget: [KEY, OTHER], remember: null });
+  assert.deepEqual(settleKeys({ status: 'none', denied: [] }), { forget: [], remember: null });
+});
+
+test('searchWithKey: the address carries the key that opened the hub — copied from the browser, it opens for anyone', () => {
+  const OTHER = 'Zzz999Zzz999Zzz999Zzz9';
+  assert.equal(searchWithKey('', KEY), `?k=${KEY}`);
+  assert.equal(searchWithKey(`?k=${KEY}`, KEY), `?k=${KEY}`);
+  // A dead key from the link, or one with a dot glued on, gives way to the one that worked
+  assert.equal(searchWithKey(`?k=${OTHER}.`, KEY), `?k=${KEY}`);
+  assert.equal(searchWithKey(`?now=2026-12-16&k=${OTHER}`, KEY), `?k=${KEY}&now=2026-12-16`);
 });
 
 test('forgetKey: a refused key leaves the device whole — the key and every record named after it', () => {

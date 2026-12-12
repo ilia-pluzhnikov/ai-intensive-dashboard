@@ -183,17 +183,24 @@
 
   /**
    * What a load leaves on the device: the keys to forget — refused ones only, a
-   * failed load forgets nothing — the key to remember and whether the link's key
-   * may leave the address: once it opened the hub or was refused, never while it
-   * merely failed, so a reload tries it again
+   * failed load forgets nothing — and the key to remember
    */
-  function settleKeys(found, fromLink) {
-    const ok = found.status === 'ok';
+  function settleKeys(found) {
     return {
       forget: found.denied.slice(),
-      remember: ok ? found.key : null,
-      hide: ok && (!fromLink || fromLink === found.key || found.denied.includes(fromLink)),
+      remember: found.status === 'ok' ? found.key : null,
     };
+  }
+
+  /**
+   * The query of the page's address with the key that opened the hub. The address is what
+   * people copy and what Telegram hands to the browser: without the key it opens for nobody else
+   */
+  function searchWithKey(search, key) {
+    const rest = new URLSearchParams(search);
+    rest.delete('k');
+    const query = rest.toString();
+    return `?k=${key}${query ? `&${query}` : ''}`;
   }
 
   /** "2026-12-08" → "8 декабря" (short: "8 дек") */
@@ -1978,16 +1985,6 @@
     } catch (error) { /* private mode: the link itself still works */ }
   }
 
-  /** The key leaves the address bar once it is remembered */
-  function hideKey(params) {
-    if (!params.has('k')) return;
-    const rest = new URLSearchParams(params);
-    rest.delete('k');
-    const query = rest.toString();
-    // history.state says whose the hash is (linkFromAddress): it stays as it was
-    history.replaceState(history.state, '', location.pathname + (query ? `?${query}` : '') + location.hash);
-  }
-
   async function init() {
     const main = document.getElementById('hub');
     if (!main) return;
@@ -2017,7 +2014,7 @@
       const stored = readStored(STORE_KEY);
       const found = await findHub(keyCandidates(fromLink, stored),
         key => fetch(`./live/hub/${key}/hub.json`, { cache: 'no-cache' }));
-      const settled = settleKeys(found, fromLink);
+      const settled = settleKeys(found);
       // Only a refusal says a key is dead; a failed load keeps it
       settled.forget.forEach(key => forgetKey({ getItem: readStored, setItem: writeStored }, key));
 
@@ -2030,6 +2027,8 @@
         main.innerHTML = renderGate(found.status);
         return;
       }
+      // Before mount: it names the lesson in the same address. history.state says whose the hash is
+      history.replaceState(history.state, '', location.pathname + searchWithKey(location.search, found.key) + location.hash);
       try {
         mount(main, found.hub, `./live/hub/${found.key}/`, params, found.key);
       } catch (error) {
@@ -2038,8 +2037,6 @@
         return;
       }
       writeStored(STORE_KEY, settled.remember);
-      // The key leaves the address only once it is surely remembered
-      if (settled.hide && readStored(STORE_KEY) === found.key) hideKey(params);
     };
 
     await open();
@@ -2054,7 +2051,7 @@
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
     parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
     timecodeSeconds, momentUrl, chapterCount,
-    settleKeys, forgetKey, linkFromAddress, localDays, moscowClock,
+    settleKeys, searchWithKey, forgetKey, linkFromAddress, localDays, moscowClock,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
