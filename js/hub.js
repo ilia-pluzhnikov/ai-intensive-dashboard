@@ -80,7 +80,6 @@
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     crown: '<path d="M4 19h16M5 15L3.5 7l5 3.5L12 5l3.5 5.5 5-3.5L19 15z"/>',
     flag: '<path d="M6 21V4M6 4h11l-2.5 4 2.5 4H6"/>',
-    chevron: '<path d="M6 9l6 6 6-6"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     // a task of the chosen student: marked — a tick in a circle, not yet — an empty circle
     done: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.2 9.5"/>',
@@ -632,8 +631,11 @@
           <p class="tabs__hint" id="tabs-hint" role="status"></p>`;
   }
 
-  /** titled: false when the clip's title already stands as the heading of its column */
-  function renderMaterial(material, base, titled = true) {
+  /**
+   * titled: false when the clip's title already stands as the heading of its column;
+   * chapters: how many the recording has — its tile then carries the way to them
+   */
+  function renderMaterial(material, base, { titled = true, chapters = 0 } = {}) {
     const href = materialHref(material, base);
     if (!href) return '';
 
@@ -652,44 +654,75 @@
 
     // A text file is taken along to the agent, the rest opens in a new tab
     const download = Boolean(material.file) && material.type === 'text';
+    const tileIcon = `<span class="mat__icon">${icon(MATERIAL_ICONS[material.type] || 'link')}</span>`;
+    const note = material.note ? `<span class="mat__note">${esc(material.note)}</span>` : '';
+
+    // A link cannot hold a button: the tile is a box, its link covers it whole from under the button
+    if (chapters) {
+      return `
+      <div class="mat mat--rec">
+        ${tileIcon}
+        <span class="mat__text">
+          <a class="mat__title mat__link" href="${esc(href)}" ${EXTERNAL}>${esc(material.title)}</a>
+          ${note}
+          ${chaptersButton(chapters)}
+        </span>
+        ${icon('out', 'mat__go')}
+      </div>`;
+    }
+
     return `
       <a class="mat" href="${esc(href)}" ${download ? `download="${esc(material.file)}"` : EXTERNAL}>
-        <span class="mat__icon">${icon(MATERIAL_ICONS[material.type] || 'link')}</span>
+        ${tileIcon}
         <span class="mat__text">
           <span class="mat__title">${esc(material.title)}</span>
-          ${material.note ? `<span class="mat__note">${esc(material.note)}</span>` : ''}
+          ${note}
         </span>
         ${icon(download ? 'down' : 'out', 'mat__go')}
       </a>`;
   }
 
+  /** The recording's chapters; one without a time that reads or without a title is left out */
+  function lessonChapters(lesson) {
+    return (Array.isArray(lesson.chapters) ? lesson.chapters : [])
+      .filter(c => c && timecodeSeconds(c.t) !== null && String(c.title || '').trim());
+  }
+
+  /** The recording the chapters belong to: the first video with a link */
+  function recordingOf(lesson) {
+    return (lesson.materials || []).find(m => m.type === 'video' && URL_RE.test(m.url || ''));
+  }
+
+  function chaptersButton(count) {
+    return `<button class="text-btn mat__chapters" type="button" data-chapters-open aria-haspopup="dialog" aria-controls="chapters">Оглавление&nbsp;· ${chapterCount(count)}</button>`;
+  }
+
   /**
-   * The recording's chapters, folded under the tiles: a call runs for hours.
-   * A row leads to its moment of the recording — the first video with a link —
-   * when that is on YouTube; otherwise the rows are plain text. A chapter
-   * without a time that reads or without a title is left out
+   * What the chapters' dialog holds: a call runs for hours, a row leads to its moment of
+   * the recording when that is on YouTube; otherwise the rows are plain text
    */
   function renderChapters(lesson) {
-    const chapters = (Array.isArray(lesson.chapters) ? lesson.chapters : [])
-      .filter(c => c && timecodeSeconds(c.t) !== null && String(c.title || '').trim());
+    const chapters = lessonChapters(lesson);
     if (!chapters.length) return '';
-    const video = (lesson.materials || []).find(m => m.type === 'video' && URL_RE.test(m.url || ''));
-    const rows = chapters.map(c => {
-      const href = video ? momentUrl(video.url, timecodeSeconds(c.t)) : null;
+    const video = recordingOf(lesson);
+    const hrefs = chapters.map(c => (video ? momentUrl(video.url, timecodeSeconds(c.t)) : null));
+    const rows = chapters.map((c, i) => {
       const inner = `<span class="chapters__t">${esc(String(c.t).trim())}</span><span class="chapters__title">${esc(String(c.title).trim())}</span>`;
-      return href
-        ? `<li><a class="chapters__row" href="${esc(href)}" ${EXTERNAL}>${inner}</a></li>`
+      return hrefs[i]
+        ? `<li><a class="chapters__row" href="${esc(hrefs[i])}" ${EXTERNAL}>${inner}</a></li>`
         : `<li><span class="chapters__row">${inner}</span></li>`;
     });
     return `
-        <details class="chapters">
-          <summary class="chapters__toggle">
-            <span class="chapters__label">Оглавление записи</span>
-            <span class="chapters__count">${chapterCount(chapters.length)}</span>
-            ${icon('chevron', 'chapters__chevron')}
-          </summary>
+        <div class="drawer__head">
+          <div class="drawer__heading">
+            <h2 class="drawer__title" id="chapters-title" tabindex="-1" autofocus>Оглавление записи</h2>
+            <p class="drawer__lead">${chapterCount(chapters.length)}${hrefs.some(Boolean) ? '. Нажми на&nbsp;тему&nbsp;— запись откроется с&nbsp;этого места' : ''}</p>
+          </div>
+          <button class="drawer__close" type="button" aria-label="Закрыть">${icon('close')}</button>
+        </div>
+        <div class="drawer__body">
           <ol class="chapters__list">${rows.join('')}</ol>
-        </details>`;
+        </div>`;
   }
 
   /** A picture that lives with the hub's files: the frame of an extra, the cover of an article */
@@ -776,13 +809,15 @@
     const when = [formatDate(lesson.date), weekday(lesson.date)].filter(Boolean).join(', ');
 
     const materials = lesson.materials || [];
-    const tiles = materials.filter(m => m.type !== 'clip').map(m => renderMaterial(m, base)).join('');
+    const chapters = lessonChapters(lesson).length;
+    const recording = recordingOf(lesson);
+    const tiles = materials.filter(m => m.type !== 'clip')
+      .map(m => renderMaterial(m, base, { chapters: m === recording ? chapters : 0 })).join('');
     const points = (lesson.points || []).map(p => `<li>${esc(p)}</li>`).join('');
     const playable = materials.filter(m => m.type === 'clip' && materialHref(m, base));
     // Points beside a clip: the first clip's title heads the right column, on one line with the block's title
     const pair = Boolean(points) && playable.length > 0;
-    const clips = playable.map((m, i) => renderMaterial(m, base, !(pair && i === 0))).join('');
-    const chapters = renderChapters(lesson);
+    const clips = playable.map((m, i) => renderMaterial(m, base, { titled: !(pair && i === 0) })).join('');
 
     return `
       <header class="lesson__head">
@@ -795,7 +830,8 @@
       ${tiles || chapters ? `
       <section class="block">
         <h4 class="block__title">Материалы</h4>
-        ${tiles ? `<div class="mats">${tiles}</div>` : ''}${chapters}
+        ${tiles ? `<div class="mats">${tiles}</div>` : ''}
+        ${chapters && !recording ? `<p class="mats__more">${chaptersButton(chapters)}</p>` : ''}
       </section>` : ''}
       ${pair ? `
       <section class="block">
@@ -853,7 +889,7 @@
             <h2 class="drawer__title" id="progress-title" tabindex="-1" autofocus>Прогресс потока</h2>
             <p class="race__prize"><img src="assets/hub/gift.webp" alt="" aria-hidden="true">${PRIZE}</p>
           </div>
-          <button class="drawer__close" type="button" data-progress-close aria-label="Закрыть">${icon('close')}</button>
+          <button class="drawer__close" type="button" aria-label="Закрыть">${icon('close')}</button>
         </div>
         <div class="drawer__body">
           <div class="race" id="race" aria-busy="true"><p class="race__note">Собираю трек…</p></div>
@@ -1410,6 +1446,83 @@
     observer.observe(race);
   }
 
+  /**
+   * A modal dialog that slides in and away (.drawer in css/hub.css): the cohort's progress, the
+   * recording's chapters. The cross, Esc and a press beside it close it. The page under it is out
+   * of reach and stands still, the focus comes back to what opened it
+   */
+  function slidingDialog(dialog, { opened = () => {}, closed = () => {} } = {}) {
+    const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let opener = null;
+    // While it slides away: the fallback timer and the listener for the end of the slide
+    let leaving = null;
+    let ended = null;
+
+    const open = from => {
+      if (dialog.open) return;
+      opener = from;
+      dialog.showModal();
+      // Every time from the top: a closed dialog keeps the place it was left at
+      const body = dialog.querySelector('.drawer__body');
+      if (body) body.scrollTop = 0;
+      document.documentElement.classList.add('is-locked');
+      opened();
+    };
+
+    // Whatever closed it — the cross, a second Esc, a lesson asked for — the page comes back
+    const settle = () => {
+      clearTimeout(leaving);
+      leaving = null;
+      if (ended) dialog.removeEventListener('animationend', ended);
+      ended = null;
+      dialog.classList.remove('is-closing');
+      document.documentElement.classList.remove('is-locked');
+      closed();
+    };
+    dialog.addEventListener('close', settle);
+
+    // It slides away, then closes; `atOnce` — no slide, the focus left to the caller
+    const shut = atOnce => {
+      if (!dialog.open || (leaving && !atOnce)) return;
+      const back = atOnce ? null : opener;
+      const finish = () => {
+        if (dialog.open) dialog.close();
+        settle();
+        // Browsers that do not give the focus back by themselves
+        if (back && back.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+          back.focus({ preventScroll: true });
+        }
+      };
+      if (atOnce || still()) {
+        finish();
+        return;
+      }
+      // Only the dialog's own slide counts: the avatars and the gift inside animate too
+      ended = event => {
+        if (event.target === dialog && /^drawer-to/.test(event.animationName)) finish();
+      };
+      dialog.classList.add('is-closing');
+      dialog.addEventListener('animationend', ended);
+      // A browser that plays no animation still closes it
+      leaving = setTimeout(finish, 400);
+    };
+
+    // Esc slides it away like the cross does
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      shut();
+    });
+
+    // A press that starts and ends beside the panel closes it: selecting text inside does not
+    let downBeside = false;
+    dialog.addEventListener('pointerdown', event => { downBeside = event.target === dialog; });
+    dialog.addEventListener('click', event => {
+      if (event.target.closest('.drawer__close') || (event.target === dialog && downBeside)) shut();
+    });
+
+    return { open, shut };
+  }
+
   function mount(main, hub, base, params, key) {
     const lessons = (hub.lessons || []).slice().sort((a, b) => a.n - b.n);
     const byNumber = n => lessons.find(l => Number(l.n) === Number(n));
@@ -1449,7 +1562,8 @@
     main.innerHTML = renderHero(hub, next, when)
       + renderLessons(hub, lessons, selected, base, now, call)
       + renderUseful(hub.useful, base)
-      + renderProgress();
+      + renderProgress()
+      + '<dialog class="drawer drawer--pop" id="chapters" aria-labelledby="chapters-title"></dialog>';
     // The bubble stands over the page's corner: the footer makes room for it
     document.body.classList.add('has-fab');
 
@@ -1506,6 +1620,7 @@
         tab.setAttribute('aria-selected', String(on));
         tab.tabIndex = on ? 0 : -1;
       });
+      chapters.shut(true);
       panel.innerHTML = renderLesson(lesson, hub, base);
       picking = false;
       showTasks(lesson.n);
@@ -1534,11 +1649,20 @@
         explain(locked.dataset.locked);
         return;
       }
+      const toc = event.target.closest('[data-chapters-open]');
+      if (toc) {
+        chaptersDialog.innerHTML = renderChapters(byNumber(current));
+        chapters.open(toc);
+        return;
+      }
       const copy = event.target.closest('[data-copy-hw]');
       if (copy) copyHomework(copy, byNumber(copy.dataset.copyHw));
       const own = event.target.closest('[data-me-ask], [data-me], [data-me-cancel], [data-me-reset]');
       if (own) whoAmI(own, event.detail === 0);
     });
+
+    const chaptersDialog = main.querySelector('#chapters');
+    const chapters = slidingDialog(chaptersDialog);
 
     /**
      * Who is looking: asked under the lesson's tasks. The question opens the list of
@@ -1572,9 +1696,9 @@
       if (target) target.focus({ preventScroll: !keyboard });
     });
 
-    // Esc puts the list of names away; with the drawer open it closes the drawer instead
+    // Esc puts the list of names away; with a dialog open it closes the dialog instead
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !picking || drawer.open) return;
+      if (event.key !== 'Escape' || !picking || drawer.open || chaptersDialog.open) return;
       const cancel = panel.querySelector('[data-me-cancel]');
       if (cancel) whoAmI(cancel, true);
     });
@@ -1605,67 +1729,19 @@
     });
 
     /**
-     * The progress drawer. The bubble and "Прогресс" in the menu open it; the cross, Esc and a
-     * press beside it close it. A modal dialog: the page under it is out of reach and stands
-     * still, the focus comes back to what opened it. The dragon shoots only while it is open
+     * The progress drawer: the bubble and "Прогресс" in the menu open it.
+     * The dragon shoots only while it is open
      */
     const drawer = main.querySelector('#progress');
     const drawerBody = drawer.querySelector('.drawer__body');
     const fab = main.querySelector('#progress-fab');
-    const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let opener = null;
-    // While it slides away: the fallback timer and the listener for the end of the slide
-    let leaving = null;
-    let ended = null;
-
-    const openDrawer = from => {
-      if (drawer.open) return;
-      opener = from;
-      drawer.showModal();
-      // Every time from the top, the race first: a closed drawer keeps the place it was left at
-      drawerBody.scrollTop = 0;
-      shrinkHead();
-      document.documentElement.classList.add('is-locked');
-      if (root.hunter) root.hunter.start();
-    };
-
-    // Whatever closed it — the cross, a second Esc, a lesson asked for — the page comes back
-    const settle = () => {
-      clearTimeout(leaving);
-      leaving = null;
-      if (ended) drawer.removeEventListener('animationend', ended);
-      ended = null;
-      drawer.classList.remove('is-closing');
-      document.documentElement.classList.remove('is-locked');
-      if (root.hunter) root.hunter.stop();
-    };
-    drawer.addEventListener('close', settle);
-
-    // It slides away, then closes; `at once` — no slide, the focus left to the caller
-    const shutDrawer = atOnce => {
-      if (!drawer.open || (leaving && !atOnce)) return;
-      const back = atOnce ? null : opener;
-      const finish = () => {
-        if (drawer.open) drawer.close();
-        settle();
-        // Browsers that do not give the focus back by themselves
-        if (back && back.isConnected && (!document.activeElement || document.activeElement === document.body)) {
-          back.focus({ preventScroll: true });
-        }
-      };
-      if (atOnce || still()) {
-        finish();
-        return;
-      }
-      // Only the drawer's own slide counts: the avatars and the gift inside animate too
-      ended = event => {
-        if (event.target === drawer && /^drawer-to/.test(event.animationName)) finish();
-      };
-      drawer.classList.add('is-closing');
-      drawer.addEventListener('animationend', ended);
-      // A browser that plays no animation still closes it
-      leaving = setTimeout(finish, 400);
-    };
+    const progress = slidingDialog(drawer, {
+      opened: () => {
+        shrinkHead();
+        if (root.hunter) root.hunter.start();
+      },
+      closed: () => { if (root.hunter) root.hunter.stop(); },
+    });
 
     /**
      * The head follows the scroll: over the first SHRINK_PX of it the title shrinks to a plain
@@ -1688,23 +1764,9 @@
       });
     }, { passive: true });
 
-    // Esc slides it away like the cross does
-    drawer.addEventListener('cancel', event => {
-      event.preventDefault();
-      shutDrawer();
-    });
-
-    // A press that starts and ends beside the panel closes it: selecting text inside does not
-    let downBeside = false;
-    drawer.addEventListener('pointerdown', event => { downBeside = event.target === drawer; });
     document.addEventListener('click', event => {
-      const open = event.target.closest('[data-progress-open]');
-      if (open) {
-        openDrawer(open);
-        return;
-      }
-      if (!drawer.open) return;
-      if (event.target.closest('[data-progress-close]') || (event.target === drawer && downBeside)) shutDrawer();
+      const from = event.target.closest('[data-progress-open]');
+      if (from) progress.open(from);
     });
 
     // A lesson asked for from the student's card: its tab opens, takes the focus and comes into
@@ -1766,7 +1828,7 @@
         const link = event.target.closest('[data-goto]');
         if (!link) return;
         event.preventDefault();
-        shutDrawer(true);
+        progress.shut(true);
         openLesson(link.dataset.goto);
       });
 
@@ -1947,7 +2009,7 @@
     missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
     renderProgress, renderChecks, sectionLesson,
     keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
-    materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
+    materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderChapters, renderDragon, renderRace,
     renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
     parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
     timecodeSeconds, momentUrl, chapterCount,

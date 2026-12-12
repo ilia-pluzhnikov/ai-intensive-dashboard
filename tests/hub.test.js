@@ -8,7 +8,7 @@ const {
   missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
   renderProgress, renderChecks, sectionLesson,
   keyCandidates, formatDate, weekday, isOpen, pickLesson, nextLesson, copyText,
-  materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderDragon, renderRace,
+  materialHref, parseHomework, renderInline, homeworkText, renderTabs, renderLesson, renderChapters, renderDragon, renderRace,
   renderUseful, keyFromLink, findHub, renderGate, renderTrouble, otherCohort,
   parseCallTime, moscowNow, callHeading, localCallTime, lessonMemory, lockedNote, loadFonts, renderRunner,
   timecodeSeconds, momentUrl, chapterCount,
@@ -767,61 +767,80 @@ const withChapters = (extra = {}) => ({
   ...extra,
 });
 
-test('renderLesson: the chapters fold under the tiles, inside the materials', () => {
+test('renderLesson: the way to the chapters stands on the tile of the recording, the tile still opens the recording', () => {
   const html = renderLesson(withChapters({ homework: { text: 'Сделай' } }), {}, BASE);
-  const mats = html.indexOf('class="mats"');
-  const folded = html.indexOf('<details class="chapters">');
-  const next = html.indexOf('block__title">Домашка');
-  assert.ok(mats > 0 && folded > mats && next > folded);
-  assert.ok(!/<details class="chapters" open/.test(html));
-  assert.ok(/<summary class="chapters__toggle">[\s\S]*Оглавление записи[\s\S]*<span class="chapters__count">3 главы<\/span>[\s\S]*<\/summary>/.test(html));
+  const tile = html.slice(html.indexOf('<div class="mat mat--rec">'), html.indexOf('</section>'));
+  assert.ok(tile.includes('<a class="mat__title mat__link" href="https://youtu.be/rec?si=s1" target="_blank" rel="noopener noreferrer">Запись</a>'));
+  assert.ok(/<button class="text-btn mat__chapters" type="button" data-chapters-open aria-haspopup="dialog" aria-controls="chapters">Оглавление&nbsp;· 3 главы<\/button>/.test(tile));
+  assert.equal((html.match(/data-chapters-open/g) || []).length, 1);
+  // A button inside a link is not valid: no link of the lesson holds one
+  for (const [link] of html.matchAll(/<a\b[\s\S]*?<\/a>/g)) assert.ok(!link.includes('<button'));
+  // The other tiles are links as a whole
+  assert.ok(html.includes('<a class="mat" href="https://www.figma.com/deck/x"'));
+  // The chapters themselves are in the dialog, not on the page
+  assert.ok(!html.includes('chapters__row'));
 });
 
-test('css: the dot before the number of chapters is drawn by css and leaves on a narrow phone, where the number wraps', () => {
+test('css: the link of the recording covers its tile, the way to the chapters lies above it', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'hub.css'), 'utf8');
-  assert.ok(/\.chapters__count::before \{[^}]*content: "·/.test(css));
-  const narrow = css.slice(css.indexOf('@media (max-width: 480px)'));
-  assert.ok(/\.chapters__count::before \{[^}]*content: none/.test(narrow));
+  assert.ok(/\.mat--rec \{[^}]*position: relative/.test(css));
+  assert.ok(/\.mat__link::after \{[^}]*position: absolute;[^}]*inset: 0/.test(css));
+  assert.ok(/\.mat__chapters \{[^}]*position: relative;[^}]*z-index: 1/.test(css));
 });
 
-test('renderLesson: a chapter leads to its moment of the recording, in a new tab', () => {
-  const html = renderLesson(withChapters(), {}, BASE);
+test('renderChapters: a title, how many there are, a way to close; a chapter leads to its moment of the recording', () => {
+  const html = renderChapters(withChapters());
+  assert.ok(html.includes('<h2 class="drawer__title" id="chapters-title" tabindex="-1" autofocus>Оглавление записи</h2>'));
+  assert.ok(html.includes('3 главы. Нажми на&nbsp;тему'));
+  assert.ok(html.includes('<button class="drawer__close" type="button" aria-label="Закрыть">'));
   assert.ok(html.includes('<a class="chapters__row" href="https://youtu.be/rec?si=s1&amp;t=2812" target="_blank" rel="noopener noreferrer">'));
   assert.ok(html.includes('href="https://youtu.be/rec?si=s1&amp;t=0"'));
   assert.ok(html.includes('href="https://youtu.be/rec?si=s1&amp;t=3772"'));
   assert.ok(html.includes('<span class="chapters__t">00:46:52</span><span class="chapters__title">Git &lt;и&gt; история</span>'));
 });
 
-test('renderLesson: no recording, or one that is not on YouTube — the chapters are plain text', () => {
-  const vimeo = renderLesson(withChapters({ materials: [{ type: 'video', title: 'Запись', url: 'https://vimeo.com/1' }] }), {}, BASE);
-  const none = renderLesson(withChapters({ materials: [{ type: 'text', title: 'Расшифровка', file: 'lesson-3-transcript.md' }] }), {}, BASE);
-  for (const html of [vimeo, none]) {
-    assert.ok(html.includes('<details class="chapters">'));
+test('chapters: no recording, or one that is not on YouTube — the rows are plain text and nothing invites to press them', () => {
+  const vimeo = withChapters({ materials: [{ type: 'video', title: 'Запись', url: 'https://vimeo.com/1' }] });
+  const none = withChapters({ materials: [{ type: 'text', title: 'Расшифровка', file: 'lesson-3-transcript.md' }] });
+  for (const lesson of [vimeo, none]) {
+    const html = renderChapters(lesson);
     assert.equal((html.match(/<span class="chapters__row">/g) || []).length, 3);
     assert.ok(!html.includes('<a class="chapters__row"'));
+    assert.ok(html.includes('3 главы') && !html.includes('Нажми'));
   }
+  // Without a tile of a recording the way to them stands under the tiles
+  assert.ok(renderLesson(vimeo, {}, BASE).includes('class="mat mat--rec"'));
+  const bare = renderLesson(none, {}, BASE);
+  assert.ok(!bare.includes('mat--rec'));
+  assert.ok(/<\/div>\s*<p class="mats__more"><button class="text-btn mat__chapters"/.test(bare));
 });
 
-test('renderLesson: the first video with a link is the recording the chapters point into', () => {
-  const html = renderLesson(withChapters({
+test('chapters: the first video with a link is the recording they point into and the tile they stand on', () => {
+  const lesson = withChapters({
     materials: [
       { type: 'video', title: 'Файлом', file: 'lesson-3-recap.mp4' },
       { type: 'video', title: 'Запись', url: 'https://www.youtube.com/watch?v=first' },
       { type: 'video', title: 'Ещё одна', url: 'https://youtu.be/second' },
     ],
-  }), {}, BASE);
+  });
+  const html = renderChapters(lesson);
   assert.ok(html.includes('href="https://www.youtube.com/watch?v=first&amp;t=2812"'));
-  assert.ok(!html.includes('second&amp;t='));
+  assert.ok(!html.includes('second'));
+  const page = renderLesson(lesson, {}, BASE);
+  assert.equal((page.match(/mat--rec/g) || []).length, 1);
+  assert.ok(page.includes('<a class="mat__title mat__link" href="https://www.youtube.com/watch?v=first"'));
 });
 
-test('renderLesson: no chapters — no table of contents; a chapter without a time or a title is left out', () => {
-  assert.ok(!renderLesson(withChapters({ chapters: undefined }), {}, BASE).includes('chapters'));
-  assert.ok(!renderLesson(withChapters({ chapters: [] }), {}, BASE).includes('chapters'));
-  assert.ok(!renderLesson(withChapters({ chapters: 'нет' }), {}, BASE).includes('chapters'));
-  const html = renderLesson(withChapters({
+test('chapters: none — no way to them and no dialog; a chapter without a time or a title is left out', () => {
+  for (const chapters of [undefined, [], 'нет']) {
+    assert.ok(!renderLesson(withChapters({ chapters }), {}, BASE).includes('chapters'));
+    assert.equal(renderChapters(withChapters({ chapters })), '');
+  }
+  const lesson = withChapters({
     chapters: [{ t: '00:10:00', title: 'Есть' }, { t: 'потом', title: 'Без времени' }, { t: '00:20:00', title: ' ' }, null],
-  }), {}, BASE);
-  assert.ok(html.includes('>1 глава<'));
+  });
+  assert.ok(renderLesson(lesson, {}, BASE).includes('· 1 глава<'));
+  const html = renderChapters(lesson);
   assert.equal((html.match(/class="chapters__row"/g) || []).length, 1);
   assert.ok(!html.includes('Без времени'));
 });
@@ -830,7 +849,7 @@ test('renderLesson: chapters with no tiles still get the materials block', () =>
   const html = renderLesson(withChapters({ materials: [] }), {}, BASE);
   assert.ok(html.includes('block__title">Материалы'));
   assert.ok(!html.includes('class="mats"'));
-  assert.ok(html.includes('<details class="chapters">'));
+  assert.ok(html.includes('data-chapters-open'));
 });
 
 const race = {
@@ -1369,7 +1388,7 @@ test('renderProgress: a bubble that opens the drawer; in the drawer the prize, t
   assert.ok(html.includes('Прогресс<span class="fab__more"> потока</span>'));
   assert.ok(html.includes('<dialog class="drawer" id="progress" aria-labelledby="progress-title">'));
   assert.ok(html.includes('id="progress-title" tabindex="-1" autofocus>Прогресс потока</h2>'));
-  assert.ok(html.includes('<button class="drawer__close" type="button" data-progress-close aria-label="Закрыть">'));
+  assert.ok(html.includes('<button class="drawer__close" type="button" aria-label="Закрыть">'));
   assert.ok(html.includes('забирает $100 на&nbsp;подписку'));
   // The race goes first, the checkin table after it
   assert.ok(html.indexOf('id="race"') < html.indexOf('id="checks"'));
