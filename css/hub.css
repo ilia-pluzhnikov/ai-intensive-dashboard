@@ -1,5 +1,5 @@
 /* ===========================================
-   HUB (hub.html) — AI Практикум design system
+   HUB (index.html) — AI Практикум design system
    Tokens and components follow ilia-pro-ai.com and the alumni library
    (vibe-coding-course: DESIGN_SYSTEM.md, alumni-library/src/shell.html).
    Glass = translucent fill + border, no backdrop-filter.
@@ -1565,8 +1565,11 @@ body.has-fab .site-footer { padding-bottom: calc(var(--space-xl) + 72px); }
   border-radius: var(--radius-lg);
 }
 .gate__card h1 { font-size: 1.5rem; }
+/* takes the focus from the script after a retry, never from Tab */
+.gate__card h1:focus { outline: none; }
 .gate__card p { color: var(--color-text-dim); max-width: 46ch; margin: 0 auto var(--space-md); }
-/* the line in hub.html until the data answers: quiet, where the gate card would stand */
+.gate__card p:last-child { margin-bottom: 0; }
+/* the line in index.html until the data answers: quiet, where the gate card would stand */
 .hub-wait { margin: 0; padding: var(--space-2xl) 0; text-align: center; color: var(--color-text-dim); }
 
 /* ---------- footer ---------- */

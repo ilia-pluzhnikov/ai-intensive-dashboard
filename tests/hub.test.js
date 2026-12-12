@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const {
   lessonTasks, renderTasks,
   missingTasks, pointsOutOf, meMemory, findMe, choosable, renderChooser, renderMeCard,
@@ -177,7 +178,7 @@ test('findHub: no keys at all — none, and nothing is fetched', async () => {
   assert.equal(asked, 0);
 });
 
-test('renderGate: a dead link and no link at all read differently, both lead to the race', () => {
+test('renderGate: a dead link and no link at all read differently, neither sends in a circle', () => {
   const dead = renderGate('denied');
   const none = renderGate('none');
   assert.ok(dead.includes('Эта ссылка перестала работать'));
@@ -185,7 +186,9 @@ test('renderGate: a dead link and no link at all read differently, both lead to 
   assert.ok(!none.includes('перестала'));
   for (const html of [dead, none]) {
     assert.ok(html.includes('class="gate__card"'));
-    assert.ok(html.includes('Посмотреть прогресс потока'));
+    // the hub is the root page: a link to "./" would bring back this same card
+    assert.ok(!html.includes('<a '));
+    assert.ok(html.includes('<h1 tabindex="-1">'), 'takes the focus after a retry');
   }
 });
 
@@ -1368,14 +1371,14 @@ test('renderProgress: a bubble that opens the drawer; in the drawer the prize, t
   assert.ok(html.includes('id="progress-title" tabindex="-1" autofocus>Прогресс потока</h2>'));
   assert.ok(html.includes('<button class="drawer__close" type="button" data-progress-close aria-label="Закрыть">'));
   assert.ok(html.includes('забирает $100 на&nbsp;подписку'));
-  // The race goes first, the checkin table after it; the old table of the dashboard is not linked
+  // The race goes first, the checkin table after it
   assert.ok(html.indexOf('id="race"') < html.indexOf('id="checks"'));
   assert.ok(html.includes('<section class="checks" id="checks" aria-labelledby="checks-title" hidden></section>'));
   assert.ok(!html.includes('href="./"'));
 });
 
-test('hub.html: "Прогресс" in the menu opens the drawer, it is no anchor to a section', () => {
-  const page = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+test('index.html: "Прогресс" in the menu opens the drawer, it is no anchor to a section', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.ok(page.includes('<button class="nav__btn" type="button" data-progress-open aria-haspopup="dialog" aria-controls="progress">Прогресс</button>'));
   assert.ok(!page.includes('href="#progress"'));
 });
@@ -1426,8 +1429,8 @@ test('loadFonts: the fonts\' stylesheet is added by the script, once, at the sam
   assert.deepEqual(added, [{ tag: 'link', rel: 'stylesheet', href: FONTS_URL }]);
 });
 
-test('hub.html: nothing in the head waits for Google, the connections are still warmed up', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+test('index.html: nothing in the head waits for Google, the connections are still warmed up', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const links = html.match(/<link\b[^>]*>/g) || [];
   assert.ok(!links.some(link => /rel="stylesheet"/.test(link) && /fonts\.googleapis\.com/.test(link)));
   assert.ok(links.some(link => /rel="preconnect"/.test(link) && link.includes('https://fonts.googleapis.com/')));
@@ -1435,8 +1438,8 @@ test('hub.html: nothing in the head waits for Google, the connections are still 
   assert.ok(!/\son[a-z]+=/i.test(html), 'no inline handlers');
 });
 
-test('hub.html: the line while the materials load is a status a screen reader hears', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+test('index.html: the line while the materials load is a status a screen reader hears', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.ok(html.includes('<p class="hub-wait" role="status">Открываю материалы…</p>'));
 });
 
@@ -1446,8 +1449,8 @@ test('css: on a phone the buttons of the gate and of trouble are a finger tall',
   assert.ok(/\.gate__card \.btn \{[^}]*min-height: 44px/.test(phone));
 });
 
-test('hub.html: the content policy comes first in the head and allows only what the page uses', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+test('index.html: the content policy comes first in the head and allows only what the page uses', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html);
   assert.ok(policy);
   assert.equal(policy[1], "default-src 'self'; script-src 'self'; "
@@ -1456,4 +1459,31 @@ test('hub.html: the content policy comes first in the head and allows only what 
   assert.ok(policy.index < html.search(/<link\b|<script\b/), 'before anything it governs');
   assert.ok(html.includes('<meta name="referrer" content="same-origin">'));
   assert.ok(!/<script(?![^>]*\ssrc=)[^>]*>/.test(html), 'no inline scripts');
+});
+
+test('hub.html: a link given out before the move lands on the root with its key and lesson', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'hub.html'), 'utf8');
+  const script = /<script>([\s\S]+?)<\/script>/.exec(html);
+  const go = (search, hash, state = null) => {
+    let to = null;
+    vm.runInNewContext(script[1], { history: { state }, location: { search, hash, replace: url => { to = url; } } });
+    return to;
+  };
+  assert.equal(go(`?k=${KEY}`, '#lesson-3'), `./?k=${KEY}#lesson-3`);
+  assert.equal(go('', ''), './');
+  // a tab left open on the old address: the lesson it was on is no link, a newer one may open
+  assert.equal(go('', '#lesson-2', { hubTab: 2 }), './');
+  assert.equal(go('', '#lesson-3', { hubTab: 2 }), './#lesson-3');
+  assert.ok(html.includes('<meta name="referrer" content="same-origin">'));
+  assert.ok(html.includes('<meta name="robots" content="noindex, nofollow">'));
+});
+
+test('pages: every script, style and picture they name is in the project', () => {
+  const root = path.join(__dirname, '..');
+  for (const page of ['index.html', 'admin-x-y-z.html', 'hub.html']) {
+    const html = fs.readFileSync(path.join(root, page), 'utf8');
+    for (const [, file] of html.matchAll(/(?:href|src)="\.\/([^"?#]+)"/g)) {
+      assert.ok(fs.existsSync(path.join(root, file)), `${page} → ${file}`);
+    }
+  }
 });

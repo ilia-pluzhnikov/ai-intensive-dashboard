@@ -29,7 +29,7 @@ async function loadData() {
   }
 }
 
-// Ник в шапке таблицы — второй строкой мелким шрифтом, как на дашборде (js/dashboard.js)
+// Ник в шапке таблицы — второй строкой мелким шрифтом
 const NICK_MAX = 14;
 
 function studentHeader(name) {

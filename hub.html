@@ -2,50 +2,19 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <!-- Only this site's own scripts and data, Google Fonts and data: pictures; the key in the address stays on this site -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
-  <meta name="referrer" content="same-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="same-origin">
   <meta name="robots" content="noindex, nofollow">
   <title>Материалы потока — AI Практикум</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23FF7715'/%3E%3Cstop offset='1' stop-color='%23FFB987'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M12.5 10l10 6-10 6z' fill='white'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com/">
-  <link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin>
-  <!-- The fonts' stylesheet is added by js/hub.js: here it would hold the page until Google answers -->
-  <link rel="stylesheet" href="./css/hub.css">
-  <link rel="stylesheet" href="./css/hub-dragon-rig.css">
+  <!-- The hub is the root page now; links given out before the move keep their ?k= and #lesson-N -->
+  <script>
+    // A hash the hub wrote itself is marked in history.state (linkFromAddress in js/hub.js), and the mark does not
+    // survive the move: carried over, it would pass for a link and hide a new lesson from a reloaded tab
+    var own = history.state && '#lesson-' + history.state.hubTab === location.hash;
+    location.replace('./' + location.search + (own ? '' : location.hash));
+  </script>
 </head>
 <body>
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="logo" href="https://ilia-pro-ai.com/" aria-label="AI Практикум — сайт курса">
-        <img src="./assets/hub/logo.svg" alt="AI Практикум" width="120" height="16">
-      </a>
-      <nav class="nav" id="hub-nav" aria-label="Разделы страницы" hidden>
-        <a href="#lessons">Уроки</a>
-        <button class="nav__btn" type="button" data-progress-open aria-haspopup="dialog" aria-controls="progress">Прогресс</button>
-        <a href="#useful" id="nav-useful">Полезное</a>
-      </nav>
-      <a class="btn btn--secondary btn--sm" id="library-link" href="https://library.ilia-pro-ai.com/" target="_blank" rel="noopener noreferrer">Библиотека выпускников</a>
-    </div>
-  </header>
-
-  <main id="hub">
-    <!-- Rendered by js/hub.js once the key from the link opens the data -->
-    <p class="hub-wait" role="status">Открываю материалы…</p>
-  </main>
-
-  <footer class="site-footer">
-    <div class="container">
-      <p class="footer__meta" id="footer-meta"></p>
-      <p class="footer__contact">Есть вопросы? Напиши мне <a href="https://t.me/Ilya_Plv" target="_blank" rel="noopener noreferrer">@Ilya_Plv</a></p>
-    </div>
-  </footer>
-
-  <noscript><p style="text-align:center;padding:2rem">Странице нужен JavaScript: материалы потока собираются в&nbsp;браузере</p></noscript>
-
-  <script src="./js/race.js"></script>
-  <script src="./js/dragon.js"></script>
-  <script src="./js/hub.js"></script>
+  <p>Страница переехала: <a href="./">материалы потока</a></p>
 </body>
 </html>

@@ -1,5 +1,5 @@
 /**
- * Hub (hub.html): recordings, materials and homework of the cohort
+ * Hub (index.html): recordings, materials and homework of the cohort
  *
  * The hub is private. Its data lives in the bucket at live/hub/<key>/hub.json
  * (files next to it, in files/), and the key arrives in the link: ?k=<key>.
@@ -14,8 +14,8 @@
  * tab they were on; both are remembered per hub. Homework reads as
  * a chat: messages from the teacher, the student's move beside them.
  *
- * The dragon race is drawn here in the site's own style from the same live
- * data as the dashboard (live/data.json); the math is js/race.js. The dragon
+ * The dragon race is drawn here in the site's own style from the live data
+ * the admin page saves (live/data.json); the math is js/race.js. The dragon
  * is a cutout rig (layers and pivots: tools/hub/dragon_cut.py, motion:
  * css/hub.css); its shots come from the hunter in js/dragon.js.
  *
@@ -92,11 +92,11 @@
 
   const EXTERNAL = 'target="_blank" rel="noopener noreferrer"';
 
-  // Google Fonts; hub.html only warms up the connections (preconnect)
+  // Google Fonts; index.html only warms up the connections (preconnect)
   const FONTS_URL = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Montserrat:wght@700&display=swap';
 
   /**
-   * The fonts' stylesheet, added by the script: a <link> in hub.html would hold
+   * The fonts' stylesheet, added by the script: a <link> in index.html would hold
    * the page, this script included, until Google answers. Until then the text
    * shows in a fallback font
    */
@@ -1307,9 +1307,8 @@
       <section class="gate">
         <div class="container">
           <div class="gate__card">
-            <h1>Страница для учеников потока</h1>
-            <p>Материалы открываются по&nbsp;ссылке из&nbsp;чата потока. ${why}</p>
-            <a class="btn btn--secondary btn--sm" href="./">Посмотреть прогресс потока</a>
+            <h1 tabindex="-1">Страница для учеников потока</h1>
+            <p>Материалы и&nbsp;прогресс открываются по&nbsp;ссылке из&nbsp;чата потока. ${why}</p>
           </div>
         </div>
       </section>`;
@@ -1344,7 +1343,7 @@
     return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00+03:00`) : new Date();
   }
 
-  /** "Now" for the dragon clock, by Moscow time as the calls; ?now=YYYY-MM-DD previews another day, as on the dashboard */
+  /** "Now" for the dragon clock, by Moscow time as the calls; ?now=YYYY-MM-DD previews another day */
   function raceNow(params) {
     const preview = params.get('now');
     return ISO_RE.test(preview || '') ? new Date(`${preview}T12:00:00`) : moscowClock(new Date());
@@ -1889,7 +1888,7 @@
   async function init() {
     const main = document.getElementById('hub');
     if (!main) return;
-    // "Открываю материалы…" from hub.html: it comes back while a retry loads
+    // "Открываю материалы…" from index.html: it comes back while a retry loads
     const waiting = main.innerHTML;
     const params = new URLSearchParams(location.search);
     const fromLink = keyFromLink(params.get('k'));
@@ -1903,9 +1902,9 @@
           return;
         }
         main.innerHTML = waiting;
-        // The focus lands where the page now is: the retry again, else the lesson tabs or the gate's link
+        // The focus lands where the page now is: the retry again, else the lesson tabs or the gate's title
         open().then(() => {
-          const target = main.querySelector('[data-retry], .tab[aria-selected="true"], .gate__card a');
+          const target = main.querySelector('[data-retry], .tab[aria-selected="true"], .gate__card h1[tabindex]');
           if (target) target.focus({ preventScroll: true });
         });
       });

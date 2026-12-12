@@ -1,9 +1,8 @@
 /**
  * RACE — the math of the dragon chase
  *
- * One source for both pages that draw the race: the dashboard (index.html)
- * and the hub (hub.html). Pure functions over the cohort data
- * (live/data.json); covered by tests/race.test.js. The browser gets window.Race.
+ * Pure functions over the cohort data (live/data.json) for the race of the hub
+ * (js/hub.js); covered by tests/race.test.js. The browser gets window.Race.
  */
 (function (root) {
   // The dragon starts slowly and speeds up towards the end of the cohort

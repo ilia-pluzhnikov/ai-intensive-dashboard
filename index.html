@@ -2,63 +2,50 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
+  <!-- Only this site's own scripts and data, Google Fonts and data: pictures; the key in the address stays on this site -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <meta name="referrer" content="same-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI INTENSIVE // Практикум</title>
-  <link rel="stylesheet" href="./css/blood-dragon.css">
-  <link rel="stylesheet" href="./css/dragon-rig.css">
-  <link rel="stylesheet" href="./css/dragon.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐉</text></svg>">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Материалы потока — AI Практикум</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23FF7715'/%3E%3Cstop offset='1' stop-color='%23FFB987'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M12.5 10l10 6-10 6z' fill='white'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com/">
+  <link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin>
+  <!-- The fonts' stylesheet is added by js/hub.js: here it would hold the page until Google answers -->
+  <link rel="stylesheet" href="./css/hub.css">
+  <link rel="stylesheet" href="./css/hub-dragon-rig.css">
 </head>
 <body>
-  <div class="mobile-notice" id="mobile-notice" hidden>
-    <div class="mobile-notice__card">
-      <p class="mobile-notice__title">// HEADS UP</p>
-      <p class="mobile-notice__text">Страница не адаптирована под мобильные. Открой с компа, чтобы всё отобразилось корректно.</p>
-      <button class="mobile-notice__ok" type="button" id="mobile-notice-ok">OK</button>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="logo" href="https://ilia-pro-ai.com/" aria-label="AI Практикум — сайт курса">
+        <img src="./assets/hub/logo.svg" alt="AI Практикум" width="120" height="16">
+      </a>
+      <nav class="nav" id="hub-nav" aria-label="Разделы страницы" hidden>
+        <a href="#lessons">Уроки</a>
+        <button class="nav__btn" type="button" data-progress-open aria-haspopup="dialog" aria-controls="progress">Прогресс</button>
+        <a href="#useful" id="nav-useful">Полезное</a>
+      </nav>
+      <a class="btn btn--secondary btn--sm" id="library-link" href="https://library.ilia-pro-ai.com/" target="_blank" rel="noopener noreferrer">Библиотека выпускников</a>
     </div>
-  </div>
-  <div class="container">
-    <header>
-      <h1>AI INTENSIVE</h1>
-      <p class="tagline">Beware of Blood Dragon</p>
-      <p class="subtitle">
-        <span id="cohort-name">Загрузка...</span> //
-        <span id="cohort-dates"></span>
-      </p>
-      <a class="hub-link" id="hub-link" href="./hub.html" hidden>Материалы потока &rarr;</a>
-    </header>
+  </header>
 
-    <section class="progress-section">
-      <h2>// ПРОГРЕСС МИССИИ</h2>
-      <div class="progress-track" id="progress-track">
-        <!-- Rendered by JS -->
-      </div>
-    </section>
+  <main id="hub">
+    <!-- Rendered by js/hub.js once the key from the link opens the data -->
+    <p class="hub-wait" role="status">Открываю материалы…</p>
+  </main>
 
-    <section class="checkins-section">
-      <h2>// СТАТУС ЧЕКИНОВ</h2>
-      <table class="checkins-table" id="checkins-table">
-        <!-- Rendered by JS -->
-      </table>
-    </section>
-  </div>
+  <footer class="site-footer">
+    <div class="container">
+      <p class="footer__meta" id="footer-meta"></p>
+      <p class="footer__contact">Есть вопросы? Напиши мне <a href="https://t.me/Ilya_Plv" target="_blank" rel="noopener noreferrer">@Ilya_Plv</a></p>
+    </div>
+  </footer>
+
+  <noscript><p style="text-align:center;padding:2rem">Странице нужен JavaScript: материалы потока собираются в&nbsp;браузере</p></noscript>
 
   <script src="./js/race.js"></script>
   <script src="./js/dragon.js"></script>
-  <script src="./js/dashboard.js"></script>
-  <script>
-    (function () {
-      if (!window.matchMedia('(max-width: 768px)').matches) return;
-      if (sessionStorage.getItem('mobile-notice-dismissed') === '1') return;
-      var el = document.getElementById('mobile-notice');
-      var btn = document.getElementById('mobile-notice-ok');
-      if (!el || !btn) return;
-      el.hidden = false;
-      btn.addEventListener('click', function () {
-        el.hidden = true;
-        sessionStorage.setItem('mobile-notice-dismissed', '1');
-      });
-    })();
-  </script>
+  <script src="./js/hub.js"></script>
 </body>
 </html>
