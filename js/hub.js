@@ -443,6 +443,8 @@
    *   { type: 'heading', text }            a paragraph that is one bold line
    *   { type: 'steps', items: [{ n, lead, body }] }   lines that start with "1."
    *   { type: 'bullets', items }           lines that start with "- "
+   * An indented "- " is a point inside the item above it, so is the rest of its lines:
+   * the item keeps them as lines of its own, listItem draws them
    *   { type: 'text', lines }              everything else
    * A line of dashes or a heading starts a new message; so does plain text
    * that follows a list under a heading — that is already the next thought.
@@ -468,8 +470,17 @@
       else message.push(block);
     };
 
+    // One more line of a list's last item
+    const goOn = (list, line) => {
+      const at = list.items.length - 1;
+      if (list.type === 'steps') list.items[at].body.push(line);
+      else list.items[at] += `\n${line}`;
+    };
+    const isList = block => Boolean(block) && (block.type === 'steps' || block.type === 'bullets');
+
     text.split(/\n{2,}/).forEach(paragraph => {
-      const lines = paragraph.split('\n').map(line => line.trim()).filter(Boolean);
+      const raw = paragraph.split('\n').filter(line => line.trim());
+      const lines = raw.map(line => line.trim());
       if (!lines.length) return;
       if (lines.length === 1 && RULE_RE.test(lines[0])) {
         message = null;
@@ -481,10 +492,21 @@
         return;
       }
       const blocks = [];
-      lines.forEach(line => {
-        const last = blocks[blocks.length - 1];
+      // How far the point inside an item is indented: a line further right goes on with it
+      let inner = -1;
+      lines.forEach((line, i) => {
+        const indent = /^\s*/.exec(raw[i])[0].replace(/\t/g, '    ').length;
+        // A blank line does not end an item: an indented paragraph under it is still its part
+        const last = blocks[blocks.length - 1] || (indent >= 2 && message ? message[message.length - 1] : undefined);
         const step = STEP_RE.exec(line);
         const bullet = BULLET_RE.exec(line);
+        if (indent >= 2 && isList(last) && !step) {
+          if (bullet) inner = indent;
+          else if (indent <= inner) inner = -1;
+          goOn(last, bullet ? `- ${bullet[1]}` : `${inner >= 0 ? '  ' : ''}${line}`);
+          return;
+        }
+        inner = -1;
         if (step) {
           // "**7. Title**" keeps its bold, the number moves to the badge
           const item = { n: Number(step[2]), lead: (step[1] || '') + step[3], body: [] };
@@ -493,14 +515,33 @@
         } else if (bullet) {
           if (last && last.type === 'bullets') last.items.push(bullet[1]);
           else blocks.push({ type: 'bullets', items: [bullet[1]] });
-        } else if (last && last.type === 'steps') last.items[last.items.length - 1].body.push(line);
-        else if (last && last.type === 'bullets') last.items[last.items.length - 1] += `\n${line}`;
+        } else if (isList(last)) goOn(last, line);
         else if (last && last.type === 'text') last.lines.push(line);
         else blocks.push({ type: 'text', lines: [line] });
       });
       blocks.forEach(add);
     });
     return messages.filter(blocks => blocks.length);
+  }
+
+  /**
+   * The lines of a list's item: text and the points inside it, in their order. "- " starts
+   * a point, a line with a space ahead goes on with it (parseHomework); `text` wraps the rest
+   */
+  function listItem(lines, text) {
+    const parts = [];
+    lines.forEach(line => {
+      const last = parts[parts.length - 1];
+      const point = /^- (.*)$/.exec(line);
+      if (point && last && last.points) last.points.push(point[1]);
+      else if (point) parts.push({ points: [point[1]] });
+      else if (/^ /.test(line) && last && last.points) last.points[last.points.length - 1] += `\n${line.trim()}`;
+      else if (last && last.lines) last.lines.push(line.trim());
+      else parts.push({ lines: [line.trim()] });
+    });
+    return parts.map(part => (part.points
+      ? `<ul class="bullets">${part.points.map(point => `<li>${renderInline(point)}</li>`).join('')}</ul>`
+      : text(renderInline(part.lines.join('\n'))))).join('');
   }
 
   function renderBlock(block) {
@@ -511,12 +552,12 @@
           <span class="steps__n">${item.n}</span>
           <div class="steps__body">
             <p>${renderInline(item.lead)}</p>
-            ${item.body.length ? `<p class="steps__more">${renderInline(item.body.join('\n'))}</p>` : ''}
+            ${listItem(item.body, html => `<p class="steps__more">${html}</p>`)}
           </div>
         </li>`).join('')}</ol>`;
     }
     if (block.type === 'bullets') {
-      return `<ul class="bullets">${block.items.map(item => `<li>${renderInline(item)}</li>`).join('')}</ul>`;
+      return `<ul class="bullets">${block.items.map(item => `<li>${listItem(item.split('\n'), html => html)}</li>`).join('')}</ul>`;
     }
     return `<p>${renderInline(block.lines.join('\n'))}</p>`;
   }

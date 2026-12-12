@@ -509,6 +509,49 @@ test('parseHomework: bullets, and plain text after a list under a heading is the
   assert.deepEqual(messages[1].map(block => block.lines[0]), ['Если застрянете — пишите', 'И ещё']);
 });
 
+const NESTED = [
+  '**⭐ Со звёздочкой**', '',
+  '- **Хуки:** по желанию',
+  '- **Режим Ultracode**',
+  '  Для больших задач',
+  '  - **В Claude Code:** введите `/effort ultracode`',
+  '    и дайте задачу',
+  '  - **В Codex:** выберите Ultra',
+  '  **Учтите:** расходует больше токенов',
+  '- Последний',
+].join('\n');
+
+test('homework: indented points stay inside their bullet, the line after them belongs to the bullet again', () => {
+  const [[, list]] = parseHomework(NESTED);
+  assert.equal(list.type, 'bullets');
+  assert.equal(list.items.length, 3);
+  const html = renderLesson({ n: 4, title: 'Т', homework: { text: NESTED } }, {}, BASE);
+  assert.ok(html.includes('<li><strong>Режим Ultracode</strong><br>Для больших задач'
+    + '<ul class="bullets"><li><strong>В Claude Code:</strong> введите <code>/effort ultracode</code><br>и дайте задачу</li>'
+    + '<li><strong>В Codex:</strong> выберите Ultra</li></ul>'
+    + '<strong>Учтите:</strong> расходует больше токенов</li><li>Последний</li>'));
+});
+
+test('homework: indented points stay inside their step and do not break the numbering', () => {
+  const text = '1. **Шаг**\nСначала\n   - раз\n   - два\nПотом\n\n2. **Второй**\n\n   - после пустой строки\n\n   И хвост';
+  const [message] = parseHomework(text);
+  assert.deepEqual(message.map(block => block.type), ['steps']);
+  assert.deepEqual(message[0].items.map(item => item.n), [1, 2]);
+  const html = renderLesson({ n: 4, title: 'Т', homework: { text } }, {}, BASE);
+  assert.ok(html.includes('<p class="steps__more">Сначала</p><ul class="bullets"><li>раз</li><li>два</li></ul><p class="steps__more">Потом</p>'));
+  assert.ok(html.includes('<ul class="bullets"><li>после пустой строки</li></ul><p class="steps__more">И хвост</p>'));
+});
+
+test('homework: a bullet that is not indented under a step is a list of its own, as before', () => {
+  const [message] = parseHomework('1. Шаг\n- отдельно');
+  assert.deepEqual(message.map(block => block.type), ['steps', 'bullets']);
+});
+
+test('css: the grid of a numbered step does not reach the points inside it', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'hub.css'), 'utf8');
+  assert.ok(!/\.steps li\b/.test(css));
+});
+
 test('parseHomework: a number in the middle of a line or a year is not a step', () => {
   const [message] = parseHomework('Сделайте 2-3 штуки\n2026. Год агентов');
   assert.deepEqual(message, [{ type: 'text', lines: ['Сделайте 2-3 штуки', '2026. Год агентов'] }]);
