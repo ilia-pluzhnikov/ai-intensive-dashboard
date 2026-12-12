@@ -1,4 +1,4 @@
-"""Хаб потока (hub.html): записи, материалы и домашки по секретной ссылке.
+"""Хаб потока (index.html): записи, материалы и домашки по секретной ссылке.
 
 Данные хаба приватные, а репозиторий публичный, поэтому в git они не попадают.
 Рабочая копия лежит в live/hub/<ключ>/ (live/ в .gitignore), боевая — в бакете
@@ -11,6 +11,9 @@
     python tools/hub/hub.py chapters 3 [--clear]   оглавление урока из его расшифровки
     python tools/hub/hub.py push [--dry-run] [--overwrite]   залить в бакет то, что изменилось
     python tools/hub/hub.py pull [--files]     забрать hub.json (и файлы) из бакета
+
+Галочки учеников и задания прогресса (live/data.json) — команды progress, mark, unmark,
+merge, history и restore: они в progress.py рядом, ключ хаба им не нужен.
 
 На новой машине папки хаба ещё нет — ключ берётся из ссылки в чате потока:
 
@@ -44,6 +47,8 @@ import urllib.parse
 import urllib.request
 from datetime import date
 from pathlib import Path
+
+import progress
 
 ROOT = Path(__file__).resolve().parents[2]
 HUB_ROOT = ROOT / "live" / "hub"
@@ -169,7 +174,7 @@ def save(directory, hub):
 
 
 def link(directory, lesson=None):
-    return f"{SITE}/hub.html?k={directory.name}" + (f"#lesson-{lesson}" if lesson is not None else "")
+    return f"{SITE}/?k={directory.name}" + (f"#lesson-{lesson}" if lesson is not None else "")
 
 
 def race_cohort():
@@ -784,7 +789,7 @@ def cmd_pull(args):
 
 def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Хаб потока: данные для hub.html")
+    parser = argparse.ArgumentParser(description="Хаб потока: данные главной страницы")
     parser.add_argument("--key", help="ключ хаба, если в live/hub их несколько или папки ещё нет")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -818,6 +823,8 @@ def main(argv=None):
     pull.add_argument("--files", action="store_true", help="забрать и файлы уроков")
     pull.add_argument("--force", action="store_true", help="затереть локальный hub.json боевым")
     pull.set_defaults(run=cmd_pull)
+
+    progress.add_commands(commands, progress.Bucket(SITE, BUCKET, yc_bin), DATA)
 
     args = parser.parse_args(argv)
     try:

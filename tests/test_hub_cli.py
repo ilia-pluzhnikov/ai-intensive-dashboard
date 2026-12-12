@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+# hub.py берёт progress.py из своей папки: при запуске скриптом она в sys.path сама, а здесь — нет
+sys.path.insert(0, str(ROOT / "tools" / "hub"))
 spec = importlib.util.spec_from_file_location("hub_cli", ROOT / "tools" / "hub" / "hub.py")
 hub = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hub)
@@ -768,9 +770,9 @@ class LinkTest(CliTest):
 
     def test_link_to_the_hub_and_to_a_lesson(self):
         code, printed = self.cli("link")
-        self.assertEqual((code, printed.strip()), (0, f"{hub.SITE}/hub.html?k={KEY}"))
+        self.assertEqual((code, printed.strip()), (0, f"{hub.SITE}/?k={KEY}"))
         code, printed = self.cli("link", "2")
-        self.assertEqual((code, printed.strip()), (0, f"{hub.SITE}/hub.html?k={KEY}#lesson-2"))
+        self.assertEqual((code, printed.strip()), (0, f"{hub.SITE}/?k={KEY}#lesson-2"))
         code, _ = self.cli("link", "9")
         self.assertIn("урока 9 нет", code)
 
